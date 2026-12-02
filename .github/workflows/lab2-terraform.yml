@@ -1,0 +1,203 @@
+name: Lab 2 - Terraform
+
+on:
+  pull_request:
+    paths:
+      - "labs/lab2/**"
+      - ".github/workflows/lab2-terraform.yml"
+  push:
+    branches: [main]
+    paths:
+      - "labs/lab2/**"
+      - ".github/workflows/lab2-terraform.yml"
+  workflow_dispatch:
+    inputs:
+      confirm_destroy:
+        description: 'Type "destroy" to destroy all Lab 2 resources'
+        required: true
+        type: string
+
+# Only one run at a time touches the shared remote state.
+concurrency:
+  group: lab2-terraform
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  TF_WORKING_DIR: labs/lab2
+  TF_IN_AUTOMATION: "true"
+  # Terraform azurerm provider: OIDC + Azure AD auth for the state backend (no keys)
+  ARM_USE_OIDC: "true"
+  ARM_USE_AZUREAD: "true"
+  ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+  ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+  ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+jobs:
+  lint:
+    name: Lint
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+
+      - name: Terraform fmt
+        run: terraform fmt -check -recursive -diff
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform init (no backend)
+        run: terraform init -backend=false -input=false
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform validate
+        run: terraform validate
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: latest
+
+      - name: TFLint
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          tflint --init
+          tflint --format compact
+
+  plan:
+    name: Plan
+    needs: lint
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: azure
+    permissions:
+      id-token: write       # OIDC token request
+      contents: read
+      pull-requests: write  # PR comment
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform plan
+        id: plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set +e
+          terraform plan -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          code=$?
+          cat plan.txt
+          # exit code 0 = no changes, 2 = changes present, 1 = error
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          exit 0
+
+      - name: Write plan to job summary
+        if: always()
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          {
+            echo "## Terraform Plan"
+            echo '```terraform'
+            tail -c 60000 plan.txt 2>/dev/null || echo "No plan output."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Comment plan on pull request
+        if: github.event_name == 'pull_request' && always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const file = `${process.env.TF_WORKING_DIR}/plan.txt`;
+            let plan = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'No plan output.';
+            if (plan.length > 60000) plan = '...(truncated)...\n' + plan.slice(-60000);
+            const marker = '<!-- lab2-terraform-plan -->';
+            const body = `${marker}\n### Terraform Plan (Lab 2)\n\`\`\`terraform\n${plan}\n\`\`\`\n*Outcome: ${{ steps.plan.outcome }}*`;
+            const { owner, repo } = context.repo;
+            const issue_number = context.issue.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const existing = comments.find(c => c.body && c.body.includes(marker));
+            if (existing) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: existing.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
+
+  apply:
+    name: Apply
+    needs: [lint, plan]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform apply
+        run: terraform apply -input=false -auto-approve
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+  destroy:
+    name: Destroy (manual)
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_destroy == 'destroy'
+    runs-on: ubuntu-latest
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform destroy
+        run: terraform destroy -input=false -auto-approve
+        working-directory: ${{ env.TF_WORKING_DIR }}

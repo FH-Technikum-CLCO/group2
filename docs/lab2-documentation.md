@@ -71,7 +71,7 @@ flowchart LR
 git status; git remote -v; git branch -a
 git ls-remote origin
 ```
-Result: local folder `group2` was an empty git repo with no commits, remote `origin` = `https://github.com/FH-Technikum-CLCO/group2.git` (the HTTPS equivalent of the SSH URL), and the remote was empty as well. So nothing needed to be cloned. Terraform, TFLint and Azure CLI are **not installed** on this machine (checked with `Get-Command`).
+Result: local folder `group2` was an empty git repo with no commits, remote `origin` = `https://github.com/FH-Technikum-CLCO/group2.git` (the HTTPS equivalent of the SSH URL), and the remote was empty as well. So nothing needed to be cloned. Terraform, TFLint and Azure CLI were **not installed** on this machine at that point (checked with `Get-Command`); we installed them later, see Step 7.
 
 ### Step 2 – Create a feature branch
 ```powershell
@@ -123,6 +123,10 @@ New-Item -ItemType Directory -Force labs/lab2,.github/workflows,docs/images
 
 ![GitHub Actions Pipeline Run](images/03-pipeline-run.png)
 
+After merging the PR, the run on `main` executed all three jobs (Lint 15s, Plan 33s, Apply 2m 56s):
+
+![Pipeline Run on main after Merge](images/03-pipeline-run-after-merge.png)
+
 ### Step 7 – Local verification
 
 Installed the tools with winget and ran the same checks the Lint job runs:
@@ -148,13 +152,13 @@ Then open the PR (see section 5).
 ### Step 9 – Result
 ![Deployed Azure Service & Remote State](images/04-deployed-service.png)
 
-After the merge, confirm the resource group `rg-group2-lab2` and the blob `lab2.tfstate` in `terraformcloudcomp/tfstate`.
+After merging PR #1, the pipeline run on `main` applied the configuration successfully. In the Azure Portal we confirmed the resource group `rg-group2-lab2` (Austria East, with the four tags `course`, `environment`, `managed_by`, `project`) containing the storage account `stgroup2lab2u09vn2`, and the state blob `lab2.tfstate` in `terraformcloudcomp/tfstate`.
 
 ---
 
 ## 4. Issues Encountered & Troubleshooting
 
-No runtime errors have occurred yet (pipeline not run at the time of writing). Likely candidates and fixes:
+The pipeline passed on the first run (PR run and the apply on `main`), so no runtime errors occurred. The only hiccup was git-related: the remote repository was empty, so a base `main` branch had to be created (README and `.gitignore` only) before a PR was possible. GitHub also showed a warning that some actions still run on Node.js 20; it is harmless. The table below lists problems we would expect if something were misconfigured: Likely candidates and fixes:
 
 | Symptom | Root cause | Fix |
 |---|---|---|
@@ -205,7 +209,7 @@ Per change:
 
 ## 6. Use of AI Tools
 
-We combined a **chat assistant** (for understanding concepts: OIDC, remote state, which service to choose, and for reviewing error messages) with a **coding agent** inside the repository (inspecting the repo, writing the Terraform and workflow files, and drafting this documentation). The agent could not read the lecture PDFs or run Terraform locally here, so those checks were done by us / by the pipeline.
+We combined a **chat assistant** (for understanding concepts: OIDC, remote state, which service to choose, and for reviewing error messages) with a **coding agent** inside the repository (inspecting the repo, writing the Terraform and workflow files, and drafting this documentation). The agent could not read the lecture PDFs, so the slide cross-check was done by us. It installed Terraform, TFLint and Azure CLI itself, ran the same lint checks locally before pushing, and used the `gh` and `az` CLIs to find and fix missing configuration (GitHub environment and variables, a missing Storage Blob Data Contributor role).
 
 ![AI Coding Agent Workflow](images/05-ai-workflow.png)
 
@@ -213,6 +217,8 @@ Tips for classmates:
 1. Give the agent exact facts (names, IDs, regions, repo, policies) – it should not guess them.
 2. Ask it to explain *why* for each choice and to log every step, so the documentation is a by-product.
 3. Never trust unrun code: the pipeline lint/plan is the real test, and always read the plan before merging.
+
+
 
 
 

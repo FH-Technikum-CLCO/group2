@@ -1,0 +1,29 @@
+# Terraform local working files
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan
+tfplan
+plan.out
+plan.txt
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+*.tfvars
+*.tfvars.json
+!terraform.tfvars.example
+
+# TFLint plugin cache
+.tflint.d/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Private notes (IDs, assignment checklist, team-only info) - never commit
+local/

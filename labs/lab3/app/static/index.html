@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Group 2 – ToDo List (Lab 3)</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --surface: #ffffff;
+      --text: #18202c;
+      --muted: #5c6878;
+      --border: #dfe5ee;
+      --accent: #0078d4;
+      --accent-hover: #005fa8;
+      --danger: #c62828;
+      --danger-bg: #fdecec;
+      --ok: #1b7f4b;
+      --ok-bg: #eaf7f0;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 40px 16px;
+    }
+
+    main {
+      width: 100%;
+      max-width: 640px;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 1.75rem;
+      letter-spacing: -0.02em;
+    }
+
+    .subtitle {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .status-pill {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--ok-bg);
+      color: var(--ok);
+      white-space: nowrap;
+      font-weight: 500;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      box-shadow: 0 2px 10px rgba(24, 32, 44, 0.04);
+    }
+
+    form {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    input[type="text"] {
+      flex: 1;
+      padding: 11px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font-size: 0.98rem;
+      color: var(--text);
+      outline: none;
+    }
+
+    input[type="text"]:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(0, 120, 212, 0.14);
+    }
+
+    button {
+      border: none;
+      border-radius: 8px;
+      padding: 10px 16px;
+      font-size: 0.95rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .btn-delete {
+      background: transparent;
+      color: var(--danger);
+      padding: 6px 10px;
+      font-size: 0.85rem;
+      font-weight: 500;
+    }
+
+    .btn-delete:hover {
+      background: var(--danger-bg);
+    }
+
+    .error-banner {
+      display: none;
+      margin-bottom: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: var(--danger-bg);
+      color: var(--danger);
+      font-size: 0.9rem;
+    }
+
+    .error-banner.visible {
+      display: block;
+    }
+
+    ul {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 4px;
+      border-top: 1px solid var(--border);
+    }
+
+    .todo-title {
+      word-break: break-word;
+      font-size: 0.98rem;
+    }
+
+    .empty-state {
+      text-align: center;
+      color: var(--muted);
+      padding: 28px 12px;
+      border-top: 1px solid var(--border);
+      font-size: 0.95rem;
+    }
+
+    footer {
+      margin-top: 16px;
+      text-align: center;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>ToDo List</h1>
+        <p class="subtitle">FH Technikum Wien &middot; CLCO Lab 3 (Group 2)</p>
+      </div>
+      <span id="status-pill" class="status-pill">Connecting…</span>
+    </header>
+
+    <section class="card" aria-label="ToDo list">
+      <div id="error-banner" class="error-banner" role="alert"></div>
+
+      <form id="todo-form">
+        <input
+          id="todo-input"
+          type="text"
+          maxlength="200"
+          placeholder="What needs to be done?"
+          aria-label="New ToDo title"
+          required
+        />
+        <button id="add-btn" type="submit" class="btn-primary">Add</button>
+      </form>
+
+      <ul id="todo-list"></ul>
+      <div id="empty-state" class="empty-state" hidden>No ToDos yet. Add your first task above.</div>
+    </section>
+
+    <footer id="footer-info">Azure App Service + Table Storage + Key Vault</footer>
+  </main>
+
+  <script>
+    const listEl = document.getElementById("todo-list");
+    const emptyEl = document.getElementById("empty-state");
+    const formEl = document.getElementById("todo-form");
+    const inputEl = document.getElementById("todo-input");
+    const addBtn = document.getElementById("add-btn");
+    const errorEl = document.getElementById("error-banner");
+    const statusPill = document.getElementById("status-pill");
+
+    function showError(message) {
+      errorEl.textContent = message;
+      errorEl.classList.add("visible");
+    }
+
+    function clearError() {
+      errorEl.textContent = "";
+      errorEl.classList.remove("visible");
+    }
+
+    function renderTodos(todos) {
+      listEl.replaceChildren();
+      emptyEl.hidden = todos.length > 0;
+
+      for (const todo of todos) {
+        const li = document.createElement("li");
+
+        const span = document.createElement("span");
+        span.className = "todo-title";
+        span.textContent = todo.title;
+
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn-delete";
+        delBtn.textContent = "Delete";
+        delBtn.setAttribute("aria-label", `Delete ${todo.title}`);
+        delBtn.addEventListener("click", () => deleteTodo(todo.id));
+
+        li.append(span, delBtn);
+        listEl.append(li);
+      }
+    }
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        if (!res.ok) throw new Error();
+        const data = await res.json();
+        const backend = data.storage_backend === "azure_table_storage" ? "Azure Tables" : "Local Memory";
+        statusPill.textContent = `${backend} · KV: ${data.key_vault}`;
+      } catch {
+        statusPill.textContent = "Offline";
+      }
+    }
+
+    async function loadTodos() {
+      clearError();
+      try {
+        const res = await fetch("/api/todos");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        renderTodos(await res.json());
+      } catch (err) {
+        showError(`Failed to load ToDos: ${err.message}`);
+      }
+    }
+
+    async function deleteTodo(id) {
+      clearError();
+      try {
+        const res = await fetch(`/api/todos/${encodeURIComponent(id)}`, { method: "DELETE" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await loadTodos();
+      } catch (err) {
+        showError(`Failed to delete ToDo: ${err.message}`);
+      }
+    }
+
+    formEl.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = inputEl.value.trim();
+      if (!title) return;
+
+      clearError();
+      addBtn.disabled = true;
+      try {
+        const res = await fetch("/api/todos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+        });
+        if (!res.ok) {
+          const detail = await res.json().catch(() => ({}));
+          throw new Error(detail.detail || `HTTP ${res.status}`);
+        }
+        inputEl.value = "";
+        await loadTodos();
+      } catch (err) {
+        showError(`Failed to add ToDo: ${err.message}`);
+      } finally {
+        addBtn.disabled = false;
+        inputEl.focus();
+      }
+    });
+
+    loadHealth();
+    loadTodos();
+  </script>
+</body>
+</html>

@@ -19,6 +19,14 @@ override.tf.json
 # TFLint plugin cache
 .tflint.d/
 
+# Python / FastAPI local files
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+app.zip
+
 # OS / editor
 .DS_Store
 Thumbs.db

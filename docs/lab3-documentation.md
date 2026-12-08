@@ -71,17 +71,21 @@ Each PR is reviewed and merged by a different teammate so collaboration is clear
 
 ---
 
-## 4. Planned AI Workflow (Concrete & Reproducible)
+## 4. How We Used AI (Concrete & Reproducible Workflow)
 
-Rather than simply using AI to generate snippets, we set up a documented, repeatable workflow that any classmate can replicate:
+Rather than using AI only to generate isolated code snippets, we built a documented, repeatable multi-agent workflow that any classmate can replicate:
 
 1. **Coding Agents (Claude & Gemini via Antigravity) Connected Directly to Azure & GitHub CLIs:**
-   - Our coding agents operate inside the local repository with authenticated **`az` CLI** and **`gh` CLI** access.
-   - Before writing Terraform, the agent queries Azure directly (checking resource provider registration, SKU availability per region, and RBAC assignments) to prevent avoidable deployment failures.
-   - During development, it runs local validation (`terraform fmt`, `terraform validate`, `tflint`), manages branches/PRs, reviews changes, and inspects GitHub Actions run logs.
-2. **Multi-Model Switching (Claude & Gemini) + Grounded Project Context:**
-   - We keep repo rules, allowed regions, and architecture notes in `README.md` and `docs/` so the agents work from real project constraints instead of guessing.
-   - Depending on the task, we switch directly between **Claude** and **Gemini** models inside the same agent workspace (e.g., architecture planning, code generation, documentation review, and cross-checking each other's output).
+   - Our coding agents operate directly inside the local repository with authenticated **`az` CLI** and **`gh` CLI** access.
+   - Before writing Terraform, the agent queries Azure directly (checking resource provider registration, App Service Linux SKU & Python runtime availability per region, and RBAC assignments) to prevent avoidable deployment failures.
+   - During development, the agent runs local verification gates (`terraform fmt`, `terraform validate`, `tflint`, `actionlint`, dry-run `terraform plan`, `pytest`), opens Pull Requests, watches GitHub Actions runs, and configures GitHub governance via API (deployment approval environment `azure-apply` and `main` branch protection).
+2. **Multi-Model Switching (Claude & Gemini) Inside One Grounded Workspace:**
+   - We keep repo rules, allowed regions, and architecture decisions in `README.md` and `docs/` so every model works from verified project constraints instead of guessing.
+   - Within the same session and workspace, we switch directly between **Claude** and **Gemini** depending on the task (e.g., pipeline security review & redesign, Terraform + FastAPI implementation, and documentation).
+3. **Structured Agent-to-Agent Handoff for Parallel Team Collaboration (`docs/lab3-handoff.md`):**
+   - To let teammates develop **PR #2** (`lab3/todo-auth-features`) and **PR #3** (`lab3/monitoring`) **in parallel** with their own AI coding agents without drift or merge conflicts, we generated a dedicated, version-controlled handoff specification ([lab3-handoff.md](lab3-handoff.md)) plus a tailored **initial prompt** per teammate.
+   - The handoff doc encodes shared guardrails (region `germanywestcentral`, Managed Identity only, no `-auto-approve`, keeping `GET /health` public, avoiding Python stdlib filename shadowing), lists exactly what PR #1 already provisioned (tables, Key Vault secret, `owner` partition), specifies exact target files (isolating PR #2 in `auth.py` and PR #3 in `telemetry.py` to minimize conflicts), and defines concrete local verification commands and acceptance criteria.
+   - Any teammate simply checks out `main`, pastes their initial prompt into their AI agent, and the agent reads `docs/lab3-documentation.md` + `docs/lab3-handoff.md` to continue seamlessly with full context.
 
 ---
 
@@ -92,7 +96,7 @@ Rather than simply using AI to generate snippets, we set up a documented, repeat
 | **0:00 – 1:30** | **Live App Demo** | Open the App Service URL → register/log in as User A → add, check off, filter, delete ToDos → reload page → log out & log in as User B to show per-user isolation |
 | **1:30 – 2:45** | **Azure Architecture & Terraform** | Walk through the connected services (`rg-group2-lab3`, App Service, Table Storage, Key Vault, Managed Identity/RBAC, Application Insights *Application Map*) + `lab3.tfstate` |
 | **2:45 – 3:45** | **GitHub Collaboration** | Show the Pull Requests tab (PR #1 base → PR #2 auth/features → PR #3 monitoring by different teammates) + green GitHub Actions pipeline |
-| **3:45 – 4:45** | **Reproducible AI Setup** | Show how our coding agents (Claude & Gemini in Antigravity) are wired to `az` + `gh` CLI and local Terraform tools so other groups can copy the exact setup |
+| **3:45 – 4:45** | **Reproducible AI Setup** | Show how our coding agents (Claude & Gemini in Antigravity) are wired to `az` + `gh` CLI, local validation tools, and our structured Agent-to-Agent handoff (`docs/lab3-handoff.md` + per-PR initial prompts) so other groups can copy the exact workflow |
 
 ---
 
@@ -172,6 +176,13 @@ Implemented the complete PR #1 foundation:
    - Dry-run `terraform plan` against `lab3.tfstate` succeeded: `Plan: 12 to add, 0 to change, 0 to destroy`.
    - `pytest -v` passed (5/5 tests green).
 
+### Step 5 – GitHub Governance, PR #1 Opened & Teammate/AI Handoff
+- **Two-layer GitHub approval setup (via `gh api`):**
+  - Created deployment environment **`azure-apply`** with Required Reviewer `Manu-Zaser` and deployment branch policy restricted to `main` (gates `Terraform Apply` and `Terraform Destroy` in both Lab 2 and Lab 3; no `-auto-approve` anywhere).
+  - Enabled **Branch Protection on `main`** (`required_approving_review_count = 1`, `enforce_admins = true`, no force-push, no deletion) so every merge requires a teammate's PR approval.
+- **Opened PR #3 (`lab3/base-todo` → `main`):** Both `Lab 3 - Terraform & App` (`App Test`, `Terraform Lint`, `Terraform Plan`) and `Lab 2 - Terraform` (`Lint`, `Plan`) passed on the first run and posted plan comments on the PR.
+- **Agent-to-Agent Handoff (`docs/lab3-handoff.md`):** Documented full parallel briefings, constraints, verification commands, and acceptance criteria for PR #2 and PR #3 (verified `microsoft.insights` is already `Registered`), along with copy-pasteable initial prompts for each teammate's AI agent.
+
 *(Next steps will be logged here as we execute them.)*
 
 ---
@@ -191,5 +202,5 @@ Implemented the complete PR #1 foundation:
 - [x] **Choose backend stack:** Python (**FastAPI**).
 - [x] **Run one-time Azure prep:** Registered the 4 missing resource providers, added `Role Based Access Control Administrator` & `Key Vault Secrets Officer` to `id-group2-github`, and added `Storage Blob Data Contributor` on `terraformcloudcomp` for all teammates.
 - [x] **Implement PR #1 (`lab3/base-todo`):** Terraform config (`labs/lab3/`), GitHub Actions workflow (`.github/workflows/lab3-terraform.yml` + app deployment), and working base FastAPI ToDo app.
-- [ ] **Open & merge PR #1:** Push `lab3/base-todo`, review PR plan, merge to `main`, approve `azure-apply`, and verify live Web App + `/health` + Azure Portal resources.
+- [ ] **Merge & deploy PR #1:** Teammate approves & merges PR #3 (`lab3/base-todo`) into `main`, `Manu-Zaser` approves `azure-apply`, and we verify the live Web App + `/health` + Azure Portal resources.
 - [ ] **Handoff for PR #2 & PR #3:** Teammates branch off `main` for login/features and Application Insights monitoring (see detailed agent & developer briefing in [lab3-handoff.md](lab3-handoff.md)).

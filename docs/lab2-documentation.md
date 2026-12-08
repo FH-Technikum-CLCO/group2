@@ -105,7 +105,7 @@ New-Item -ItemType Directory -Force labs/lab2,.github/workflows,docs/images
 - **OIDC instead of static secrets:** only IDs (client, tenant, subscription) are needed, and they are not secret, hence GitHub *variables* rather than secrets. `ARM_USE_OIDC=true` lets the provider use the GitHub token; `azure/login@v2` additionally logs in the Azure CLI.
 - **`resource_provider_registrations = "none"`:** the student subscription's identity may not be allowed to register resource providers; the default (`core`) would fail on that.
 - **`random_string` suffix:** storage account names must be globally unique.
-- **`concurrency` group:** prevents two runs from fighting over the state lock.
+- **`concurrency` group per ref:** serializes runs on `main` (apply/destroy); PR plans run per PR, so they are not blocked while a `main` run waits for approval. The state lock (blob lease, `-lock-timeout=5m`) handles the rest.
 - **Job permissions:** `id-group2-github` token needs `id-token: write`; the PR comment needs `pull-requests: write`.
 - **Environment `azure` on plan/apply/destroy:** the federated credential only matches tokens issued for this environment, so each job touching Azure must declare it.
 - **`terraform_wrapper: false` in the plan job** so the exit code and output are handled by our own shell script (`-detailed-exitcode`: 0 no change, 2 changes, 1 error).
@@ -116,8 +116,11 @@ New-Item -ItemType Directory -Force labs/lab2,.github/workflows,docs/images
 |---|---|---|
 | **Lint** | PR and push to `main` (when `labs/lab2/**` changes) | `terraform fmt -check`, `init -backend=false`, `validate`, `tflint --init` + `tflint` |
 | **Plan** | After Lint, same triggers | OIDC login, `init -backend-config=backend.hcl`, `plan`, writes plan to job summary, posts/updates PR comment |
-| **Apply** | Only `push` to `main`, after Lint + Plan | OIDC login, `init`, `terraform apply -auto-approve` |
-| **Destroy** | Only `workflow_dispatch` with input `confirm_destroy = destroy` | OIDC login, `init`, `terraform destroy -auto-approve` |
+| **Approve apply** | Only `push` to `main`, if the plan has changes | Waits for a reviewer to approve (environment `azure-apply` with *Required reviewers*), no Azure access |
+| **Apply** | After Plan + approval | OIDC login, `init`, re-plan into `tfplan`, check it matches the approved plan, `terraform apply tfplan` (no `-auto-approve`) |
+| **Plan destroy** | Only `workflow_dispatch` with input `confirm_destroy = destroy` | OIDC login, `init`, `terraform plan -destroy -out=tfplan`, writes destroy plan & fingerprint to job summary |
+| **Approve destroy** | After Plan destroy, if resources exist to destroy | Same manual approval gate (`azure-apply` with *Required reviewers*, `main` only), no Azure access |
+| **Destroy (manual)** | After Plan destroy + approval | OIDC login, `init`, re-plan destroy into `tfplan`, check fingerprint matches, `terraform apply tfplan` (no `-auto-approve`) |
 
 ![Pull Request Terraform Plan Comment](images/02-pr-plan-comment.png)
 
@@ -173,15 +176,16 @@ Each job uses `if:` and `needs:` conditions so the right stages execute for each
 | Trigger | `lint` | `plan` | `apply` | `destroy` |
 |---|---|---|---|---|
 | Pull Request (`labs/lab2/**`) | Runs | Runs (after `lint`) + comments on PR | Skipped | Skipped |
-| Push / Merge to `main` (`labs/lab2/**`) | Runs | Runs (after `lint`) | Runs (after `lint` & `plan`) | Skipped |
-| Manual `workflow_dispatch` with `destroy` | Skipped | Skipped | Skipped | Runs |
+| Push / Merge to `main` (`labs/lab2/**`) | Runs | Runs (after `lint`) | Runs after `plan` **and manual approval** (`approve` job), only if the plan has changes | Skipped |
+| Manual `workflow_dispatch` with `destroy` | Skipped | Skipped | Skipped | Runs `plan-destroy` → `approve-destroy` (manual approval) → `destroy` (only if resources exist) |
 | Manual `workflow_dispatch` with anything else | Skipped | Skipped | Skipped | Skipped |
 
 ### 4.2 Concurrency & State Locking (Two Layers of Protection)
 
 Two mechanisms prevent parallel runs from corrupting Azure resources or Terraform state:
 
-- **GitHub Actions concurrency (`concurrency: group: lab2-terraform`, `cancel-in-progress: false`):** Only one workflow run in the `lab2-terraform` group runs at a time. If another run is triggered meanwhile, it waits (pending) instead of cancelling the running one (cancelling mid-`apply` could leave resources half-provisioned and leave a stale state lock behind). Note: GitHub keeps only one pending run per group; if even more runs arrive, older pending ones are replaced by the newest.
+- **GitHub Actions concurrency (`concurrency: group: lab2-terraform-${{ github.ref }}`, `cancel-in-progress: false`):** Only one run per ref runs at a time, i.e. all runs on `main` (apply, manual destroy) are serialized, while each PR has its own group. If another run is triggered meanwhile, it waits (pending) instead of cancelling the running one (cancelling mid-`apply` could leave resources half-provisioned and leave a stale state lock behind). GitHub keeps only one pending run per group; if even more runs arrive, older pending ones are replaced by the newest (fine on `main`, the newest commit contains all earlier changes). The group is per ref on purpose: with one global group, a `main` run waiting for approval would block every PR plan, and new PR runs could even replace a pending `main` run.
+- **`-lock-timeout=5m`** on plan/apply: if a PR plan and an apply touch the state at the same moment, Terraform waits for the lease instead of failing immediately.
 - **Azure Storage blob lease (Terraform state locking):** When `terraform plan`, `apply`, or `destroy` accesses `terraformcloudcomp/tfstate/lab2.tfstate`, Terraform automatically acquires an Azure Blob **lease** (lock) on the file and releases it when done. This protects the state even if a developer runs Terraform locally at the same time as the pipeline.
 
 ### 4.3 How OIDC Authentication Works (Zero Static Secrets)
@@ -245,14 +249,20 @@ Every job starts on a **fresh, isolated `ubuntu-latest` runner** (jobs do not sh
 - **Job summary (`if: always()`):** Appends up to the last 60,000 bytes of `plan.txt` to `$GITHUB_STEP_SUMMARY`, rendering the plan directly on the GitHub Actions run summary page—even if the plan failed.
 - **Idempotent PR comment (`actions/github-script@v7`):** Runs only on `pull_request` events (`if: github.event_name == 'pull_request' && always()`). It embeds an invisible HTML marker (`<!-- lab2-terraform-plan -->`) in the comment body and searches existing PR comments for that marker: if one already exists, it **updates** it in place instead of posting duplicate comments on every new commit.
 
-#### 3. `apply` — Automated Deployment on `main`
-- **Guard:** `needs: [lint, plan]` and `if: github.event_name == 'push' && github.ref == 'refs/heads/main'`. Pull requests can never trigger `apply`; deployment happens only after code is reviewed and merged into `main`.
-- **Execution:** Authenticates via OIDC, runs `terraform init -input=false -backend-config=backend.hcl` to connect to the shared remote state, and executes `terraform apply -input=false -auto-approve`.
-- **Design trade-off (re-planning on `apply`):** `plan` and `apply` run on separate ephemeral runners, and our `apply` job does **not** reuse the plan that was reviewed in the PR: `terraform apply -auto-approve` computes a fresh plan on `main`. (The plan job does write a `tfplan` file via `-out=tfplan`, but it is never uploaded or applied, so it is effectively unused – only the text output `plan.txt` is used for the summary and PR comment.) For this small lab this is fine, because runs are serialized by `concurrency` and `main` only changes through reviewed PRs. Stricter production setups upload the saved plan as an artifact and apply exactly that file, and/or add a manual approval rule on the `azure` environment.
+#### 3. `approve` + `apply` — Approved Deployment on `main` (no `-auto-approve`)
 
-#### 4. `destroy` — Guarded Manual Teardown
+Originally the apply job ran `terraform apply -input=false -auto-approve`, which re-planned on `main` and applied whatever came out, without anybody looking at that plan. We replaced it with a manual approval gate and a saved plan:
+
+- **Guard:** only on `push` to `main` **and** only if the Plan job found changes (`-detailed-exitcode` = 2 → job output `has_changes=true`). Pull requests can never trigger `apply`, and runs without changes do not ask for approval.
+- **Plan fingerprint:** the Plan job runs `terraform show -json tfplan` and reduces it with `jq` to a sorted list of *resource address + action* (e.g. `azurerm_storage_account.this: ["update"]`). Its SHA-256 hash is a job output and shown in the job summary together with the readable change list.
+- **`approve` job:** uses the environment `azure-apply`, which has *Required reviewers*. The run pauses until a reviewer has read the plan in the Plan job summary and clicked *Review deployments → Approve and deploy*. The job itself has no Azure access (the federated credential only trusts environment `azure`, so the gate is a separate job).
+- **`apply` job:** OIDC login, `terraform init`, then `terraform plan -out=tfplan` again and compares the fingerprint with the approved one. If they differ (someone changed the infrastructure or state in the meantime), the job fails **before** applying anything. Otherwise it runs `terraform apply -input=false tfplan`. Applying a saved plan file never prompts, so `-auto-approve` is not needed, and Terraform rejects the file if the state changed after it was created ("stale plan").
+- **Why not upload `tfplan` as an artifact and apply it directly?** A saved plan contains a copy of the state, including sensitive attributes such as the storage account access keys. Our repository is public, and artifacts of public repositories can be downloaded by any logged-in GitHub user. Only the hash leaves the Plan job; the re-plan in the apply job never leaves the runner.
+
+#### 4. `plan-destroy` + `approve-destroy` + `destroy` — Guarded & Approved Manual Teardown (no `-auto-approve`)
 - **Guard:** Runs **only** when manually triggered (`workflow_dispatch`) **and** the user explicitly types `destroy` into the `confirm_destroy` input.
-- **Execution:** Authenticates with the same `azure` environment and OIDC flow, initializes `lab2.tfstate`, and runs `terraform destroy -input=false -auto-approve`. This deletes only the resources tracked in `lab2.tfstate` (`rg-group2-lab2`, storage account, container) and never touches the shared foundation in `rg-terraform-state`.
+- **Plan & approval:** `plan-destroy` runs `terraform plan -destroy -out=tfplan`, computes the same resource-action fingerprint, and writes the list of resources to be destroyed to the job summary. If resources exist (`has_changes=true`), `approve-destroy` pauses at the same `azure-apply` environment (*Required reviewers*, `main` branch only) until a reviewer approves.
+- **Execution:** `destroy` authenticates via OIDC, re-plans with `terraform plan -destroy -out=tfplan`, verifies the fingerprint matches the approved destroy plan, and executes `terraform apply -input=false -lock-timeout=5m tfplan` (applying a saved destroy plan needs no `-auto-approve`). This deletes only the resources tracked in `lab2.tfstate` (`rg-group2-lab2`, storage account, container) and never touches the shared foundation in `rg-terraform-state`.
 
 ### 4.5 Automation Flags Reference
 
@@ -262,7 +272,8 @@ Every job starts on a **fresh, isolated `ubuntu-latest` runner** (jobs do not sh
 | `TF_IN_AUTOMATION: "true"` | Tells Terraform it is running in CI (suppresses interactive next-step hints in logs) |
 | `-input=false` | Fails fast instead of hanging if a required variable is missing |
 | `-no-color` | Strips ANSI color codes so `plan.txt` renders cleanly in Markdown comments |
-| `-auto-approve` | Skips the interactive `yes` prompt during non-interactive `apply` / `destroy` |
+| `-lock-timeout=5m` | Waits up to 5 minutes for the state lock instead of failing at once |
+| `apply tfplan` (saved plan) | Applies the checked apply or destroy plan without prompting — `-auto-approve` is no longer used anywhere |
 
 ---
 
@@ -305,15 +316,17 @@ Verified and completed with the Azure CLI and GitHub CLI during Lab 2:
 Overview of the setup (verify again if something fails):
 1. **Federated credential** on `id-group2-github`: *GitHub Actions deploying Azure resources*, Organization `FH-Technikum-CLCO`, Repository `group2`, Entity **Environment**, Name `azure`.
 2. **Role assignments** for `id-group2-github`: *Contributor* (subscription scope) and *Storage Blob Data Contributor* (on `terraformcloudcomp` or `rg-terraform-state`).
-3. **GitHub environment `azure`** exists (Settings → Environments).
+3. **GitHub environment `azure`** exists (Settings → Environments), without protection rules (PR plans use it too).
+3a. **GitHub environment `azure-apply`** is configured with *Required reviewers* (`Manu-Zaser`) and deployment branches limited to `main`. It gates both `apply` and `destroy`.
 4. **GitHub repository variables** (Settings → Secrets and variables → Actions → *Variables*): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID` (values are intentionally not committed to the docs).
 
 Per change:
 5. Push the branch and open a **Pull Request** into `main`.
 6. Wait for **Lint** and **Plan**; **review the plan** in the PR comment (expect 4 resources to add: resource group, random string, storage account, container).
-7. **Merge** the PR. The push to `main` triggers Lint → Plan → Apply.
+7. **Merge** the PR. The push to `main` triggers Lint → Plan → Approve apply (waits) → Apply.
+7a. Open the run, read the Plan job summary, then *Review deployments* → `azure-apply` → *Approve and deploy*.
 8. Check the Actions run and the Azure Portal.
-9. Optional cleanup: Actions → *Lab 2 - Terraform* → *Run workflow* → type `destroy`.
+9. Optional cleanup: Actions → *Lab 2 - Terraform* → *Run workflow* (on `main`) → type `destroy` → review the destroy plan summary → *Review deployments* → `azure-apply` → *Approve and deploy*.
 
 ---
 

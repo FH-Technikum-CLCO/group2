@@ -17,9 +17,11 @@ on:
         required: true
         type: string
 
-# Only one run at a time touches the shared remote state.
+# One run at a time per ref: runs on main (apply/destroy) are serialized, PR plans run per PR.
+# A main run waiting for approval therefore does not block (or cancel) PR plans.
+# Parallel access to the remote state is still protected by the blob lease (state lock).
 concurrency:
-  group: lab2-terraform
+  group: lab2-terraform-${{ github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -34,6 +36,9 @@ env:
   ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
   ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
   ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+  # Fingerprint of a plan: which resource gets which action (create/update/delete/replace).
+  # Used to make sure the apply job applies exactly the changes that were approved.
+  CHANGES_FILTER: '[.resource_changes[]? | select(.change.actions != ["no-op"]) | {address, actions: .change.actions}] | sort_by(.address)'
 
 jobs:
   lint:
@@ -61,7 +66,7 @@ jobs:
 
       - uses: terraform-linters/setup-tflint@v4
         with:
-          tflint_version: latest
+          tflint_version: v0.66.0
 
       - name: TFLint
         working-directory: ${{ env.TF_WORKING_DIR }}
@@ -81,6 +86,9 @@ jobs:
       id-token: write       # OIDC token request
       contents: read
       pull-requests: write  # PR comment
+    outputs:
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+      changes_hash: ${{ steps.plan.outputs.changes_hash }}
     steps:
       - uses: actions/checkout@v4
 
@@ -104,12 +112,18 @@ jobs:
         working-directory: ${{ env.TF_WORKING_DIR }}
         run: |
           set +e
-          terraform plan -input=false -no-color -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          terraform plan -input=false -no-color -lock-timeout=5m -detailed-exitcode -out=tfplan > plan.txt 2>&1
           code=$?
+          set -e
           cat plan.txt
           # exit code 0 = no changes, 2 = changes present, 1 = error
           if [ "$code" -eq 1 ]; then exit 1; fi
-          exit 0
+          if [ "$code" -eq 2 ]; then has_changes=true; else has_changes=false; fi
+          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
+          # Only this fingerprint leaves the job. The tfplan file itself contains state data
+          # (e.g. storage account keys) and must not be uploaded as an artifact (public repo).
+          terraform show -json tfplan | jq -c "$CHANGES_FILTER" > changes.json
+          echo "changes_hash=$(sha256sum changes.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Write plan to job summary
         if: always()
@@ -117,6 +131,10 @@ jobs:
         run: |
           {
             echo "## Terraform Plan"
+            if [ -s changes.json ]; then
+              echo "### Changes (fingerprint \`${{ steps.plan.outputs.changes_hash }}\`)"
+              jq -r 'if length == 0 then "- no changes" else .[] | "- `\(.actions | join("/"))` \(.address)" end' changes.json
+            fi
             echo '```terraform'
             tail -c 60000 plan.txt 2>/dev/null || echo "No plan output."
             echo '```'
@@ -143,10 +161,23 @@ jobs:
               await github.rest.issues.createComment({ owner, repo, issue_number, body });
             }
 
+  # Manual approval gate. The environment "azure-apply" has "Required reviewers" configured
+  # (Settings -> Environments). The run pauses here until a reviewer has read the plan in the
+  # Plan job summary and clicked "Approve and deploy". This job has no Azure access at all.
+  approve:
+    name: Approve apply
+    needs: plan
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    environment: azure-apply
+    steps:
+      - name: Approved
+        run: echo "Plan approved (fingerprint ${{ needs.plan.outputs.changes_hash }})."
+
   apply:
     name: Apply
-    needs: [lint, plan]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [plan, approve]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     environment: azure
     permissions:
@@ -164,23 +195,43 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "~> 1.9"
+          terraform_wrapper: false
 
       - name: Terraform init
         run: terraform init -input=false -backend-config=backend.hcl
         working-directory: ${{ env.TF_WORKING_DIR }}
 
-      - name: Terraform apply
-        run: terraform apply -input=false -auto-approve
+      - name: Terraform plan (must match the approved plan)
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          APPROVED_HASH: ${{ needs.plan.outputs.changes_hash }}
+        run: |
+          terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan
+          terraform show -json tfplan | jq -c "$CHANGES_FILTER" > changes.json
+          actual=$(sha256sum changes.json | cut -d' ' -f1)
+          if [ "$actual" != "$APPROVED_HASH" ]; then
+            echo "::error::Planned changes differ from the approved plan ($APPROVED_HASH != $actual). Nothing was applied - re-run the workflow and review the new plan."
+            jq . changes.json
+            exit 1
+          fi
+
+      # Applying a saved plan file needs no confirmation prompt, so -auto-approve is not used.
+      # Terraform rejects the file if the state changed after it was created ("stale plan").
+      - name: Terraform apply (saved plan)
+        run: terraform apply -input=false -lock-timeout=5m tfplan
         working-directory: ${{ env.TF_WORKING_DIR }}
 
-  destroy:
-    name: Destroy (manual)
+  plan-destroy:
+    name: Plan destroy
     if: github.event_name == 'workflow_dispatch' && inputs.confirm_destroy == 'destroy'
     runs-on: ubuntu-latest
     environment: azure
     permissions:
       id-token: write
       contents: read
+    outputs:
+      has_changes: ${{ steps.plan.outputs.has_changes }}
+      changes_hash: ${{ steps.plan.outputs.changes_hash }}
     steps:
       - uses: actions/checkout@v4
 
@@ -193,11 +244,96 @@ jobs:
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: "~> 1.9"
+          terraform_wrapper: false
 
       - name: Terraform init
         run: terraform init -input=false -backend-config=backend.hcl
         working-directory: ${{ env.TF_WORKING_DIR }}
 
-      - name: Terraform destroy
-        run: terraform destroy -input=false -auto-approve
+      - name: Terraform destroy plan
+        id: plan
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          set +e
+          terraform plan -destroy -input=false -no-color -lock-timeout=5m -detailed-exitcode -out=tfplan > plan.txt 2>&1
+          code=$?
+          set -e
+          cat plan.txt
+          # exit code 0 = nothing to destroy, 2 = resources to destroy, 1 = error
+          if [ "$code" -eq 1 ]; then exit 1; fi
+          if [ "$code" -eq 2 ]; then has_changes=true; else has_changes=false; fi
+          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
+          terraform show -json tfplan | jq -c "$CHANGES_FILTER" > changes.json
+          echo "changes_hash=$(sha256sum changes.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Write destroy plan to job summary
+        if: always()
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        run: |
+          {
+            echo "## Terraform Destroy Plan"
+            if [ -s changes.json ]; then
+              echo "### Resources to destroy (fingerprint \`${{ steps.plan.outputs.changes_hash }}\`)"
+              jq -r 'if length == 0 then "- nothing to destroy" else .[] | "- `\(.actions | join("/"))` \(.address)" end' changes.json
+            fi
+            echo '```terraform'
+            tail -c 60000 plan.txt 2>/dev/null || echo "No plan output."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Same manual approval gate as apply (environment "azure-apply", Required reviewers, main only).
+  approve-destroy:
+    name: Approve destroy
+    needs: plan-destroy
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_destroy == 'destroy' && needs.plan-destroy.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    environment: azure-apply
+    steps:
+      - name: Approved
+        run: echo "Destroy plan approved (fingerprint ${{ needs.plan-destroy.outputs.changes_hash }})."
+
+  destroy:
+    name: Destroy (manual)
+    needs: [plan-destroy, approve-destroy]
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_destroy == 'destroy' && needs.plan-destroy.outputs.has_changes == 'true'
+    runs-on: ubuntu-latest
+    environment: azure
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+          terraform_wrapper: false
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=backend.hcl
+        working-directory: ${{ env.TF_WORKING_DIR }}
+
+      - name: Terraform destroy plan (must match the approved plan)
+        working-directory: ${{ env.TF_WORKING_DIR }}
+        env:
+          APPROVED_HASH: ${{ needs.plan-destroy.outputs.changes_hash }}
+        run: |
+          terraform plan -destroy -input=false -no-color -lock-timeout=5m -out=tfplan
+          terraform show -json tfplan | jq -c "$CHANGES_FILTER" > changes.json
+          actual=$(sha256sum changes.json | cut -d' ' -f1)
+          if [ "$actual" != "$APPROVED_HASH" ]; then
+            echo "::error::Destroy plan differs from the approved plan ($APPROVED_HASH != $actual). Nothing was destroyed - re-run the workflow and review the new plan."
+            jq . changes.json
+            exit 1
+          fi
+
+      # Applying a saved destroy plan needs no confirmation prompt, so -auto-approve is not used.
+      - name: Terraform destroy (saved plan)
+        run: terraform apply -input=false -lock-timeout=5m tfplan
         working-directory: ${{ env.TF_WORKING_DIR }}

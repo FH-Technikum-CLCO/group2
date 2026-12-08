@@ -11,6 +11,7 @@ from config import Settings
 from keyvault import load_session_secret
 from schemas import HealthResponse, TodoCreate, TodoResponse
 from storage import DEFAULT_OWNER, TodoRepository, create_todo_repository
+from telemetry import configure_telemetry
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -27,6 +28,7 @@ def create_app(
     todo_repo: TodoRepository | None = None,
 ) -> FastAPI:
     app_settings = settings or Settings.from_env()
+    telemetry_status = configure_telemetry(app_settings)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -35,6 +37,7 @@ def create_app(
         secret_result = load_session_secret(app_settings)
         application.state.session_secret = secret_result.secret_value
         application.state.key_vault_status = secret_result.status
+        application.state.telemetry_status = telemetry_status
         yield
 
     application = FastAPI(
@@ -54,6 +57,7 @@ def create_app(
             version=app_settings.app_version,
             storage_backend=repo.backend_name,
             key_vault=request.app.state.key_vault_status,
+            telemetry=request.app.state.telemetry_status,
         )
 
     @application.get("/api/todos", response_model=list[TodoResponse], tags=["todos"])

@@ -1,11 +1,15 @@
 """Automated tests for the Lab 3 base FastAPI ToDo app."""
 
+import sys
+import types
+
 import pytest
 from fastapi.testclient import TestClient
 
 from config import Settings
 from main import create_app
 from storage import InMemoryTodoRepository
+import telemetry
 
 
 @pytest.fixture
@@ -33,6 +37,7 @@ def test_health_reports_local_backends(client: TestClient) -> None:
         "version": "0.1.0",
         "storage_backend": "memory",
         "key_vault": "local",
+        "telemetry": "local",
     }
 
 
@@ -67,3 +72,48 @@ def test_create_todo_rejects_blank_or_oversized_title(client: TestClient) -> Non
     assert client.post("/api/todos", json={"title": "   "}).status_code == 422
     assert client.post("/api/todos", json={"title": ""}).status_code == 422
     assert client.post("/api/todos", json={"title": "x" * 201}).status_code == 422
+
+
+def test_configure_telemetry_returns_local_without_connection_string() -> None:
+    assert telemetry.configure_telemetry(Settings()) == "local"
+
+
+def test_configure_telemetry_connected_is_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    fake_module = types.ModuleType("azure.monitor.opentelemetry")
+
+    def fake_configure_azure_monitor(*, connection_string: str) -> None:
+        calls.append(connection_string)
+
+    fake_module.configure_azure_monitor = fake_configure_azure_monitor  # type: ignore[attr-defined]
+    monkeypatch.setattr(telemetry, "_telemetry_configured", False)
+    monkeypatch.setitem(sys.modules, "azure.monitor.opentelemetry", fake_module)
+
+    settings = Settings(appinsights_connection_string="InstrumentationKey=test-key")
+    assert telemetry.configure_telemetry(settings) == "connected"
+    assert telemetry.configure_telemetry(settings) == "connected"
+    assert calls == ["InstrumentationKey=test-key"]
+
+
+def test_configure_telemetry_degraded_fallback_keeps_health_ok(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_module = types.ModuleType("azure.monitor.opentelemetry")
+
+    def failing_configure_azure_monitor(*, connection_string: str) -> None:
+        raise RuntimeError("telemetry init failed")
+
+    fake_module.configure_azure_monitor = failing_configure_azure_monitor  # type: ignore[attr-defined]
+    monkeypatch.setattr(telemetry, "_telemetry_configured", False)
+    monkeypatch.setitem(sys.modules, "azure.monitor.opentelemetry", fake_module)
+
+    app = create_app(
+        settings=Settings(appinsights_connection_string="InstrumentationKey=broken"),
+        todo_repo=InMemoryTodoRepository(),
+    )
+    with TestClient(app) as test_client:
+        response = test_client.get("/health")
+        assert response.status_code == 200
+        assert response.json()["telemetry"] == "degraded"

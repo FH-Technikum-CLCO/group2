@@ -27,3 +27,4 @@ class HealthResponse(BaseModel):
     version: str
     storage_backend: str
     key_vault: str
+    telemetry: str

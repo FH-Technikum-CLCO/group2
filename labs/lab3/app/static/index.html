@@ -8,11 +8,13 @@
     :root {
       --bg: #f5f7fb;
       --surface: #ffffff;
+      --surface-subtle: #f8fafc;
       --text: #18202c;
       --muted: #5c6878;
       --border: #dfe5ee;
       --accent: #0078d4;
       --accent-hover: #005fa8;
+      --accent-soft: #e8f3fc;
       --danger: #c62828;
       --danger-bg: #fdecec;
       --ok: #1b7f4b;
@@ -43,6 +45,7 @@
       display: flex;
       justify-content: space-between;
       align-items: baseline;
+      flex-wrap: wrap;
       gap: 12px;
       margin-bottom: 20px;
     }
@@ -77,23 +80,106 @@
       box-shadow: 0 2px 10px rgba(24, 32, 44, 0.04);
     }
 
-    form {
+    .user-bar {
       display: flex;
-      gap: 10px;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 14px;
+      padding: 12px 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 0.92rem;
+    }
+
+    .user-bar[hidden],
+    .card[hidden],
+    .empty-state[hidden] {
+      display: none;
+    }
+
+    .user-identity {
+      color: var(--muted);
+    }
+
+    .user-identity strong {
+      color: var(--text);
+    }
+
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: 10px;
       margin-bottom: 18px;
     }
 
-    input[type="text"] {
-      flex: 1;
+    .auth-tab {
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 12px;
+      border-radius: 7px;
+      font-size: 0.92rem;
+      font-weight: 600;
+    }
+
+    .auth-tab.active {
+      background: var(--surface);
+      color: var(--accent);
+      box-shadow: 0 1px 3px rgba(24, 32, 44, 0.08);
+    }
+
+    .auth-form {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 0.88rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .field-hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    .todo-form {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+
+    input[type="text"],
+    input[type="password"] {
+      width: 100%;
       padding: 11px 14px;
       border: 1px solid var(--border);
       border-radius: 8px;
       font-size: 0.98rem;
       color: var(--text);
       outline: none;
+      background: var(--surface);
     }
 
-    input[type="text"]:focus {
+    .todo-form input[type="text"] {
+      flex: 1;
+    }
+
+    input[type="text"]:focus,
+    input[type="password"]:focus {
       border-color: var(--accent);
       box-shadow: 0 0 0 3px rgba(0, 120, 212, 0.14);
     }
@@ -121,12 +207,25 @@
       cursor: not-allowed;
     }
 
+    .btn-secondary {
+      background: var(--surface-subtle);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      font-size: 0.86rem;
+    }
+
+    .btn-secondary:hover {
+      background: var(--border);
+    }
+
     .btn-delete {
       background: transparent;
       color: var(--danger);
       padding: 6px 10px;
       font-size: 0.85rem;
       font-weight: 500;
+      flex-shrink: 0;
     }
 
     .btn-delete:hover {
@@ -147,6 +246,46 @@
       display: block;
     }
 
+    .filter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .filter-group {
+      display: inline-flex;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      font-weight: 600;
+    }
+
+    .filter-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .filter-btn.active {
+      background: var(--accent-soft);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    .todo-counter {
+      font-size: 0.85rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
     ul {
       list-style: none;
       margin: 0;
@@ -162,9 +301,32 @@
       border-top: 1px solid var(--border);
     }
 
+    .todo-label {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      min-width: 0;
+      cursor: pointer;
+    }
+
+    .todo-checkbox {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
     .todo-title {
       word-break: break-word;
       font-size: 0.98rem;
+      transition: color 0.15s ease;
+    }
+
+    li.completed .todo-title {
+      text-decoration: line-through;
+      color: var(--muted);
     }
 
     .empty-state {
@@ -193,10 +355,59 @@
       <span id="status-pill" class="status-pill">Connecting…</span>
     </header>
 
-    <section class="card" aria-label="ToDo list">
+    <section id="auth-card" class="card" aria-label="Authentication" hidden>
+      <div class="auth-tabs" role="tablist" aria-label="Authentication mode">
+        <button id="tab-login" type="button" class="auth-tab active" role="tab" aria-selected="true">
+          Sign In
+        </button>
+        <button id="tab-register" type="button" class="auth-tab" role="tab" aria-selected="false">
+          Register
+        </button>
+      </div>
+
+      <div id="auth-error" class="error-banner" role="alert"></div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="field">
+          <label for="auth-username">Username</label>
+          <input
+            id="auth-username"
+            type="text"
+            minlength="3"
+            maxlength="32"
+            autocomplete="username"
+            placeholder="e.g. alice_01"
+            required
+          />
+          <span class="field-hint">3–32 characters: letters, numbers, underscores, or hyphens.</span>
+        </div>
+
+        <div class="field">
+          <label for="auth-password">Password</label>
+          <input
+            id="auth-password"
+            type="password"
+            minlength="6"
+            maxlength="128"
+            autocomplete="current-password"
+            placeholder="At least 6 characters"
+            required
+          />
+        </div>
+
+        <button id="auth-submit" type="submit" class="btn-primary">Sign In</button>
+      </form>
+    </section>
+
+    <div id="user-bar" class="user-bar" hidden>
+      <span class="user-identity">Signed in as <strong id="current-username"></strong></span>
+      <button id="logout-btn" type="button" class="btn-secondary">Logout</button>
+    </div>
+
+    <section id="todo-card" class="card" aria-label="ToDo list" hidden>
       <div id="error-banner" class="error-banner" role="alert"></div>
 
-      <form id="todo-form">
+      <form id="todo-form" class="todo-form">
         <input
           id="todo-input"
           type="text"
@@ -208,6 +419,15 @@
         <button id="add-btn" type="submit" class="btn-primary">Add</button>
       </form>
 
+      <div class="filter-bar">
+        <div class="filter-group" role="group" aria-label="Filter ToDos">
+          <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true">All</button>
+          <button type="button" class="filter-btn" data-filter="open" aria-pressed="false">Open</button>
+          <button type="button" class="filter-btn" data-filter="done" aria-pressed="false">Done</button>
+        </div>
+        <span id="todo-counter" class="todo-counter">0 items</span>
+      </div>
+
       <ul id="todo-list"></ul>
       <div id="empty-state" class="empty-state" hidden>No ToDos yet. Add your first task above.</div>
     </section>
@@ -216,34 +436,140 @@
   </main>
 
   <script>
-    const listEl = document.getElementById("todo-list");
-    const emptyEl = document.getElementById("empty-state");
-    const formEl = document.getElementById("todo-form");
-    const inputEl = document.getElementById("todo-input");
-    const addBtn = document.getElementById("add-btn");
-    const errorEl = document.getElementById("error-banner");
     const statusPill = document.getElementById("status-pill");
 
-    function showError(message) {
-      errorEl.textContent = message;
-      errorEl.classList.add("visible");
+    const authCard = document.getElementById("auth-card");
+    const tabLogin = document.getElementById("tab-login");
+    const tabRegister = document.getElementById("tab-register");
+    const authErrorEl = document.getElementById("auth-error");
+    const authForm = document.getElementById("auth-form");
+    const authUsernameEl = document.getElementById("auth-username");
+    const authPasswordEl = document.getElementById("auth-password");
+    const authSubmitBtn = document.getElementById("auth-submit");
+
+    const userBar = document.getElementById("user-bar");
+    const currentUsernameEl = document.getElementById("current-username");
+    const logoutBtn = document.getElementById("logout-btn");
+
+    const todoCard = document.getElementById("todo-card");
+    const errorEl = document.getElementById("error-banner");
+    const todoForm = document.getElementById("todo-form");
+    const todoInput = document.getElementById("todo-input");
+    const addBtn = document.getElementById("add-btn");
+    const filterButtons = Array.from(document.querySelectorAll(".filter-btn"));
+    const counterEl = document.getElementById("todo-counter");
+    const listEl = document.getElementById("todo-list");
+    const emptyEl = document.getElementById("empty-state");
+
+    let authMode = "login";
+    let currentFilter = "all";
+
+    const EMPTY_MESSAGES = {
+      all: "No ToDos yet. Add your first task above.",
+      open: "No open ToDos. Everything is done!",
+      done: "No completed ToDos yet.",
+    };
+
+    function showBanner(el, message) {
+      el.textContent = message;
+      el.classList.add("visible");
     }
 
-    function clearError() {
-      errorEl.textContent = "";
-      errorEl.classList.remove("visible");
+    function clearBanner(el) {
+      el.textContent = "";
+      el.classList.remove("visible");
+    }
+
+    async function extractErrorMessage(res) {
+      try {
+        const body = await res.json();
+        if (typeof body.detail === "string") {
+          return body.detail;
+        }
+        if (Array.isArray(body.detail) && body.detail.length > 0) {
+          return body.detail[0].msg || `HTTP ${res.status}`;
+        }
+      } catch {
+        // Ignore JSON parse errors
+      }
+      return `HTTP ${res.status}`;
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      const isRegister = mode === "register";
+      tabLogin.classList.toggle("active", !isRegister);
+      tabLogin.setAttribute("aria-selected", String(!isRegister));
+      tabRegister.classList.toggle("active", isRegister);
+      tabRegister.setAttribute("aria-selected", String(isRegister));
+      authSubmitBtn.textContent = isRegister ? "Create Account" : "Sign In";
+      authPasswordEl.setAttribute("autocomplete", isRegister ? "new-password" : "current-password");
+      clearBanner(authErrorEl);
+    }
+
+    function showAuthView(message = "") {
+      userBar.hidden = true;
+      todoCard.hidden = true;
+      authCard.hidden = false;
+      currentUsernameEl.textContent = "";
+      listEl.replaceChildren();
+      clearBanner(errorEl);
+      if (message) {
+        showBanner(authErrorEl, message);
+      } else {
+        clearBanner(authErrorEl);
+      }
+      authUsernameEl.focus();
+    }
+
+    function showAppView(username) {
+      authCard.hidden = true;
+      userBar.hidden = false;
+      todoCard.hidden = false;
+      currentUsernameEl.textContent = username;
+      authPasswordEl.value = "";
+      clearBanner(authErrorEl);
+      clearBanner(errorEl);
+    }
+
+    function updateFilterButtons() {
+      for (const btn of filterButtons) {
+        const active = btn.dataset.filter === currentFilter;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      }
     }
 
     function renderTodos(todos) {
       listEl.replaceChildren();
-      emptyEl.hidden = todos.length > 0;
+      const count = todos.length;
+      const label = currentFilter === "all" ? (count === 1 ? "item" : "items") : currentFilter;
+      counterEl.textContent = `${count} ${label}`;
+
+      emptyEl.textContent = EMPTY_MESSAGES[currentFilter] || EMPTY_MESSAGES.all;
+      emptyEl.hidden = count > 0;
 
       for (const todo of todos) {
         const li = document.createElement("li");
+        if (todo.completed) {
+          li.classList.add("completed");
+        }
+
+        const labelEl = document.createElement("label");
+        labelEl.className = "todo-label";
+
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "todo-checkbox";
+        checkbox.checked = Boolean(todo.completed);
+        checkbox.setAttribute("aria-label", `Mark ${todo.title} as ${todo.completed ? "open" : "done"}`);
+        checkbox.addEventListener("change", () => toggleTodo(todo.id, checkbox.checked));
 
         const span = document.createElement("span");
         span.className = "todo-title";
         span.textContent = todo.title;
+
+        labelEl.append(checkbox, span);
 
         const delBtn = document.createElement("button");
         delBtn.type = "button";
@@ -252,7 +578,7 @@
         delBtn.setAttribute("aria-label", `Delete ${todo.title}`);
         delBtn.addEventListener("click", () => deleteTodo(todo.id));
 
-        li.append(span, delBtn);
+        li.append(labelEl, delBtn);
         listEl.append(li);
       }
     }
@@ -269,34 +595,139 @@
       }
     }
 
-    async function loadTodos() {
-      clearError();
+    async function checkAuth() {
       try {
-        const res = await fetch("/api/todos");
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const res = await fetch("/api/auth/me");
+        if (res.status === 401) {
+          showAuthView();
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
+        const user = await res.json();
+        showAppView(user.username);
+        await loadTodos();
+      } catch (err) {
+        showAuthView(`Unable to verify session: ${err.message}`);
+      }
+    }
+
+    async function loadTodos() {
+      clearBanner(errorEl);
+      try {
+        const res = await fetch(`/api/todos?status=${encodeURIComponent(currentFilter)}`);
+        if (res.status === 401) {
+          showAuthView("Session expired. Please sign in again.");
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
         renderTodos(await res.json());
       } catch (err) {
-        showError(`Failed to load ToDos: ${err.message}`);
+        showBanner(errorEl, `Failed to load ToDos: ${err.message}`);
+      }
+    }
+
+    async function toggleTodo(id, completed) {
+      clearBanner(errorEl);
+      try {
+        const res = await fetch(`/api/todos/${encodeURIComponent(id)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ completed }),
+        });
+        if (res.status === 401) {
+          showAuthView("Session expired. Please sign in again.");
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
+        await loadTodos();
+      } catch (err) {
+        showBanner(errorEl, `Failed to update ToDo: ${err.message}`);
+        await loadTodos();
       }
     }
 
     async function deleteTodo(id) {
-      clearError();
+      clearBanner(errorEl);
       try {
         const res = await fetch(`/api/todos/${encodeURIComponent(id)}`, { method: "DELETE" });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (res.status === 401) {
+          showAuthView("Session expired. Please sign in again.");
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
         await loadTodos();
       } catch (err) {
-        showError(`Failed to delete ToDo: ${err.message}`);
+        showBanner(errorEl, `Failed to delete ToDo: ${err.message}`);
       }
     }
 
-    formEl.addEventListener("submit", async (event) => {
+    tabLogin.addEventListener("click", () => setAuthMode("login"));
+    tabRegister.addEventListener("click", () => setAuthMode("register"));
+
+    authForm.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const title = inputEl.value.trim();
+      clearBanner(authErrorEl);
+
+      const username = authUsernameEl.value.trim();
+      const password = authPasswordEl.value;
+      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+
+      authSubmitBtn.disabled = true;
+      try {
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, password }),
+        });
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
+        const user = await res.json();
+        currentFilter = "all";
+        updateFilterButtons();
+        showAppView(user.username);
+        await loadTodos();
+      } catch (err) {
+        showBanner(authErrorEl, err.message);
+      } finally {
+        authSubmitBtn.disabled = false;
+      }
+    });
+
+    logoutBtn.addEventListener("click", async () => {
+      logoutBtn.disabled = true;
+      try {
+        await fetch("/api/auth/logout", { method: "POST" });
+      } finally {
+        logoutBtn.disabled = false;
+        showAuthView();
+      }
+    });
+
+    for (const btn of filterButtons) {
+      btn.addEventListener("click", async () => {
+        const nextFilter = btn.dataset.filter;
+        if (!nextFilter || nextFilter === currentFilter) return;
+        currentFilter = nextFilter;
+        updateFilterButtons();
+        await loadTodos();
+      });
+    }
+
+    todoForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const title = todoInput.value.trim();
       if (!title) return;
 
-      clearError();
+      clearBanner(errorEl);
       addBtn.disabled = true;
       try {
         const res = await fetch("/api/todos", {
@@ -304,22 +735,25 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title }),
         });
-        if (!res.ok) {
-          const detail = await res.json().catch(() => ({}));
-          throw new Error(detail.detail || `HTTP ${res.status}`);
+        if (res.status === 401) {
+          showAuthView("Session expired. Please sign in again.");
+          return;
         }
-        inputEl.value = "";
+        if (!res.ok) {
+          throw new Error(await extractErrorMessage(res));
+        }
+        todoInput.value = "";
         await loadTodos();
       } catch (err) {
-        showError(`Failed to add ToDo: ${err.message}`);
+        showBanner(errorEl, `Failed to add ToDo: ${err.message}`);
       } finally {
         addBtn.disabled = false;
-        inputEl.focus();
+        todoInput.focus();
       }
     });
 
     loadHealth();
-    loadTodos();
+    checkAuth();
   </script>
 </body>
 </html>

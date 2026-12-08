@@ -183,6 +183,27 @@ Implemented the complete PR #1 foundation:
 - **Opened PR #3 (`lab3/base-todo` → `main`):** Both `Lab 3 - Terraform & App` (`App Test`, `Terraform Lint`, `Terraform Plan`) and `Lab 2 - Terraform` (`Lint`, `Plan`) passed on the first run and posted plan comments on the PR.
 - **Agent-to-Agent Handoff (`docs/lab3-handoff.md`):** Documented full parallel briefings, constraints, verification commands, and acceptance criteria for PR #2 and PR #3 (verified `microsoft.insights` is already `Registered`), along with copy-pasteable initial prompts for each teammate's AI agent.
 
+### Step 6 – PR #2 Implementation (`lab3/todo-auth-features`: Login, User Isolation & ToDo Features)
+Branched `lab3/todo-auth-features` off updated `main` (after PR #3 `lab3/base-todo` was merged) and upgraded the base single-partition ToDo app to a multi-user application without modifying any Terraform files (reusing the existing `users` table, `todos` table, and Key Vault `session-secret` provisioned in PR #1):
+
+1. **Authentication & signed session cookies (`labs/lab3/app/auth.py`, `requirements.txt`):**
+   - Added pure-Python `itsdangerous` (`URLSafeTimedSerializer`) to `requirements.txt` to sign and verify timestamped `HttpOnly`, `SameSite=Lax` session cookies (`todo_session`, 24h TTL) using `app.state.session_secret` loaded from Azure Key Vault via Managed Identity.
+   - Automatically enables the `Secure` cookie attribute when served over HTTPS or behind Azure App Service's proxy (`X-Forwarded-Proto: https`).
+   - Implemented salted password hashing and constant-time verification using Python's stdlib `hashlib.scrypt` (`os.urandom(16)` salt + `hmac.compare_digest`) to avoid native build risks on Oryx.
+   - Added FastAPI dependency `get_current_user` (returns HTTP `401` if the cookie is missing, invalid, or expired).
+2. **User storage & ToDo updates (`labs/lab3/app/storage.py`, `schemas.py`):**
+   - Added `UserRepository` protocol with `AzureTableUserRepository` (Managed Identity, table `users`, `PartitionKey = "user"`, `RowKey = username`, atomic uniqueness via `ResourceExistsError`) and `InMemoryUserRepository` fallback.
+   - Extended `TodoRepository` with `update_todo` (`UpdateMode.MERGE` on Azure Table Storage, scoped to `PartitionKey = owner`) and status filtering (`all`, `open`, `done`).
+   - Added `AuthCredentials` (normalizes usernames to lowercase `^[a-z0-9_-]{3,32}$` safe for Table Storage keys; enforces password length 6–128), `UserResponse`, and `TodoUpdate`.
+3. **Auth & user-isolated ToDo API (`labs/lab3/app/main.py`):**
+   - Added `POST /api/auth/register` (`201` / `409`), `POST /api/auth/login` (`200` / `401`), `POST /api/auth/logout` (`204`), and `GET /api/auth/me` (`200` / `401`).
+   - Protected all `/api/todos` endpoints (`GET` with `?status=all|open|done`, `POST`, `PATCH /api/todos/{todo_id}`, `DELETE /api/todos/{todo_id}`) with `CurrentUserDep` and strict per-user partitioning (`PartitionKey = current_user`).
+   - Kept `GET /` and `GET /health` unauthenticated (`200 OK`) for CI/CD smoke checks.
+4. **Frontend UI (`labs/lab3/app/static/index.html`):**
+   - Added Sign In / Register tabs, logged-in header (`Signed in as <username>` + Logout), per-item completion checkboxes (`PATCH /api/todos/{id}`) with visual strikethrough for done items, and an **All / Open / Done** filter bar with item counter, rendering all user-supplied text safely via `textContent`.
+5. **Automated tests (`labs/lab3/app/tests/test_app.py`):**
+   - Expanded test suite to **13 passing `pytest` tests** covering unauthenticated `401` guards, public `/health` & `/`, register/duplicate `409`/logout/login/wrong password `401`, tampered cookies, `X-Forwarded-Proto` `Secure` cookie flag, ToDo CRUD + toggle + status filters, strict 2-user isolation (`GET` returns `[]`, cross-user `PATCH`/`DELETE` return `404`), scrypt/token unit helpers, and mocked Azure Table repository operations.
+
 *(Next steps will be logged here as we execute them.)*
 
 ---
@@ -202,5 +223,6 @@ Implemented the complete PR #1 foundation:
 - [x] **Choose backend stack:** Python (**FastAPI**).
 - [x] **Run one-time Azure prep:** Registered the 4 missing resource providers, added `Role Based Access Control Administrator` & `Key Vault Secrets Officer` to `id-group2-github`, and added `Storage Blob Data Contributor` on `terraformcloudcomp` for all teammates.
 - [x] **Implement PR #1 (`lab3/base-todo`):** Terraform config (`labs/lab3/`), GitHub Actions workflow (`.github/workflows/lab3-terraform.yml` + app deployment), and working base FastAPI ToDo app.
-- [ ] **Merge & deploy PR #1:** Teammate approves & merges PR #3 (`lab3/base-todo`) into `main`, `Manu-Zaser` approves `azure-apply`, and we verify the live Web App + `/health` + Azure Portal resources.
-- [ ] **Handoff for PR #2 & PR #3:** Teammates branch off `main` for login/features and Application Insights monitoring (see detailed agent & developer briefing in [lab3-handoff.md](lab3-handoff.md)).
+- [x] **Merge & deploy PR #1:** Teammate approved & merged PR #3 (`lab3/base-todo`) into `main`.
+- [x] **Implement PR #2 (`lab3/todo-auth-features`):** Registration, login/logout with Key Vault-signed `HttpOnly` cookies, per-user isolation (`PartitionKey = username`), toggle done/open, status filters (*All / Open / Done*), UI updates, and 13 passing `pytest` tests.
+- [ ] **Merge & verify PR #2 + PR #3:** Merge PR #2 (auto-deploys FastAPI app without Terraform changes) and PR #3 (`lab3/monitoring` for Log Analytics + Application Insights), then run the live end-to-end verification in Azure.

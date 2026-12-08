@@ -192,4 +192,4 @@ Implemented the complete PR #1 foundation:
 - [x] **Run one-time Azure prep:** Registered the 4 missing resource providers, added `Role Based Access Control Administrator` & `Key Vault Secrets Officer` to `id-group2-github`, and added `Storage Blob Data Contributor` on `terraformcloudcomp` for all teammates.
 - [x] **Implement PR #1 (`lab3/base-todo`):** Terraform config (`labs/lab3/`), GitHub Actions workflow (`.github/workflows/lab3-terraform.yml` + app deployment), and working base FastAPI ToDo app.
 - [ ] **Open & merge PR #1:** Push `lab3/base-todo`, review PR plan, merge to `main`, approve `azure-apply`, and verify live Web App + `/health` + Azure Portal resources.
-- [ ] **Handoff for PR #2 & PR #3:** Teammates branch off `main` for login/features and Application Insights monitoring.
+- [ ] **Handoff for PR #2 & PR #3:** Teammates branch off `main` for login/features and Application Insights monitoring (see detailed agent & developer briefing in [lab3-handoff.md](lab3-handoff.md)).

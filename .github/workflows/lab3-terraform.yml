@@ -266,41 +266,55 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Package FastAPI app
-        working-directory: ${{ env.APP_WORKING_DIR }}
-        run: |
-          zip -r "$RUNNER_TEMP/app.zip" . \
-            -x "tests/*" "requirements-dev.txt" "**/__pycache__/*" "*.pyc" ".pytest_cache/*"
-
-      - name: Deploy zip to Azure Web App
+      - name: Build, push to ACR, and update Container App
         id: deploy
         run: |
-          WEB_APP_NAME=$(az webapp list --resource-group rg-group2-lab3 --query "[0].name" -o tsv)
-          if [ -z "$WEB_APP_NAME" ]; then
-            echo "::error::No Web App found in resource group rg-group2-lab3."
+          az config set extension.use_dynamic_install=yes_without_prompt
+          az extension add --name containerapp --upgrade --yes
+
+          ACR_NAME=$(az acr list --resource-group rg-group2-lab3 --query "[0].name" -o tsv)
+          if [ -z "$ACR_NAME" ]; then
+            echo "::error::No Azure Container Registry found in resource group rg-group2-lab3."
             exit 1
           fi
-          echo "web_app_name=$WEB_APP_NAME" >> "$GITHUB_OUTPUT"
-          echo "Deploying to $WEB_APP_NAME..."
-          az webapp deploy \
+          ACR_SERVER=$(az acr show --name "$ACR_NAME" --query loginServer -o tsv)
+          APP_NAME=$(az containerapp list --resource-group rg-group2-lab3 --query "[0].name" -o tsv)
+          if [ -z "$APP_NAME" ]; then
+            echo "::error::No Container App found in resource group rg-group2-lab3."
+            exit 1
+          fi
+
+          IMAGE="${ACR_SERVER}/lab3-todo:${GITHUB_SHA::12}"
+          echo "Building and pushing ${IMAGE} ..."
+          az acr login --name "$ACR_NAME"
+          docker build -t "$IMAGE" -t "${ACR_SERVER}/lab3-todo:latest" "${APP_WORKING_DIR}"
+          docker push "$IMAGE"
+          docker push "${ACR_SERVER}/lab3-todo:latest"
+
+          echo "Updating Container App ${APP_NAME} ..."
+          az containerapp update \
             --resource-group rg-group2-lab3 \
-            --name "$WEB_APP_NAME" \
-            --src-path "$RUNNER_TEMP/app.zip" \
-            --type zip \
-            --clean true \
-            --restart true \
-            --timeout 300000
+            --name "$APP_NAME" \
+            --image "$IMAGE"
+
+          FQDN=$(az containerapp show \
+            --resource-group rg-group2-lab3 \
+            --name "$APP_NAME" \
+            --query properties.configuration.ingress.fqdn -o tsv)
+          echo "app_url=https://${FQDN}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
 
       - name: Health smoke check
         run: |
-          URL="https://${{ steps.deploy.outputs.web_app_name }}.azurewebsites.net/health"
+          URL="${{ steps.deploy.outputs.app_url }}/health"
           echo "Checking $URL ..."
           for i in $(seq 1 18); do
             if BODY=$(curl -fsS --max-time 10 "$URL"); then
               echo "Health check passed: $BODY"
               {
-                echo "## Lab 3 App Deployed"
-                echo "- URL: https://${{ steps.deploy.outputs.web_app_name }}.azurewebsites.net"
+                echo "## Lab 3 App Deployed (Azure Container Apps)"
+                echo "- URL: ${{ steps.deploy.outputs.app_url }}"
+                echo "- Image: \`${{ steps.deploy.outputs.image }}\`"
                 echo "- Health: \`$BODY\`"
               } >> "$GITHUB_STEP_SUMMARY"
               exit 0

@@ -1,72 +1,92 @@
 # Group 2 – Cloud Computing (CLCO)
 
 Repository of Group 2 for the course *Cloud Computing* at FH Technikum Wien.
-Infrastructure is deployed on Microsoft Azure with Terraform and automated with GitHub Actions.
+Infrastructure is provisioned on Microsoft Azure with **Terraform** (remote state via Entra ID RBAC), deployed passwordlessly with **GitHub Actions (OIDC)**, and protected by **PR reviews** and **manual deployment approvals**.
 
 ## Repository structure
 
 | Path | Content |
 |---|---|
-| `labs/lab2/` | Terraform configuration for Lab 2 (resource group + storage account) |
-| `.github/workflows/lab2-terraform.yml` | CI/CD pipeline: lint, plan, apply, manual destroy |
-| `docs/lab2-documentation.md` | Detailed "how we did this" documentation of Lab 2 |
+| `labs/lab2/` | Lab 2 Terraform configuration (Resource Group + Storage Account & private container) |
+| `labs/lab3/` | Lab 3 Terraform configuration (App Service, Table Storage, Key Vault, RBAC, Log Analytics & Application Insights) |
+| `labs/lab3/app/` | Lab 3 multi-user **FastAPI** ToDo web app (`pytest` suite included) |
+| `.github/workflows/lab2-terraform.yml` | Lab 2 CI/CD pipeline (lint, plan, manual approval, apply, manual destroy) |
+| `.github/workflows/lab3-terraform.yml` | Lab 3 CI/CD pipeline (FastAPI tests, Terraform lint/plan/approve/apply, zip app deploy + `/health` check, manual destroy) |
+| `docs/lab2-documentation.md` | Detailed Lab 2 architecture, walkthrough, and troubleshooting |
+| `docs/lab3-documentation.md` | Detailed Lab 3 architecture, walkthrough, AI workflow, and presentation outline |
+| `docs/lab3-handoff.md` | Parallel teammate & AI agent handoff specification for PR #2 and PR #3 |
 | `docs/images/` | Screenshots used in the documentation |
 
-## Lab 2 at a glance
+## Labs at a glance
 
-- **Service:** Azure Resource Group `rg-group2-lab2` with a Storage Account (Standard, LRS, TLS 1.2, no public access) and a private blob container.
-- **Region:** `austriaeast` (the subscription policy only allows `austriaeast`, `germanywestcentral`, `francecentral`, `switzerlandnorth`, `belgiumcentral`).
-- **Remote state:** Azure Storage account `terraformcloudcomp`, container `tfstate`, key `lab2.tfstate`, in resource group `rg-terraform-state`. Access via Microsoft Entra ID (RBAC), no storage keys.
-- **Authentication:** GitHub Actions authenticates to Azure via OIDC (workload identity federation) using the managed identity `id-group2-github`. No secrets are stored.
-- **Versions:** Terraform `>= 1.9, < 2.0`, provider `hashicorp/azurerm ~> 4.0`.
+### Lab 2 – Terraform & GitHub Actions Foundation
+- **Resources:** Resource Group `rg-group2-lab2` (`austriaeast`), Storage Account (Standard, LRS, TLS 1.2, no public blob access), and private container `demo`.
+- **Remote state:** `rg-terraform-state` / `terraformcloudcomp` / `tfstate` / `lab2.tfstate` (Entra ID RBAC, no storage keys).
 
-## Pipeline
+### Lab 3 – Multi-User ToDo Mini App on Azure
+- **Region:** `germanywestcentral` (allowed across all teammates' Azure for Students subscriptions).
+- **Resources (`rg-group2-lab3`):**
+  - **Azure App Service Plan + Linux Web App** (Python 3.12, HTTPS-only, System-Assigned Managed Identity) running the **FastAPI** ToDo web UI and REST API
+  - **Azure Storage Account (Table Storage):** `todos` (partitioned per user via `PartitionKey = username`) and `users`
+  - **Azure Key Vault (RBAC):** stores the Terraform-generated `session-secret` used to sign `HttpOnly` session cookies (loaded at runtime via Managed Identity)
+  - **Least-Privilege RBAC:** *Storage Table Data Contributor* (Storage Account) and *Key Vault Secrets User* (Key Vault) assigned to the Web App's Managed Identity
+  - **Log Analytics Workspace (`log-group2-lab3`) + Application Insights (`appi-group2-lab3`):** OpenTelemetry request/dependency telemetry and Azure *Application Map*
+- **Remote state:** `rg-terraform-state` / `terraformcloudcomp` / `tfstate` / `lab3.tfstate` (separate from Lab 2).
+- **App features:** User registration/login/logout (`scrypt` + Key Vault-signed `HttpOnly` cookies), strict per-user ToDo isolation, create/toggle/filter (*All / Open / Done*)/delete ToDos, public `/health` endpoint reporting storage, Key Vault, and telemetry status, plus 16 automated `pytest` tests.
+
+## CI/CD Pipelines (No `-auto-approve`)
+
+Both Lab 2 and Lab 3 pipelines use **OIDC** (zero static secrets), **plan fingerprint verification**, and a **manual approval gate** (`azure-apply`) — `-auto-approve` is not used anywhere:
 
 ```
-Pull request  ->  Lint  ->  Plan (comment on PR)
-Push to main  ->  Lint  ->  Plan  ->  Apply
-Manual run    ->  Destroy (requires typing "destroy")
+Pull request  ->  App Tests (Lab 3) + Lint  ->  Plan (PR comment)
+Push to main  ->  App Tests (Lab 3) + Lint  ->  Plan  ->  Approve (azure-apply)  ->  Apply (saved tfplan)  ->  Deploy App + /health (Lab 3)
+Manual run    ->  Plan destroy  ->  Approve destroy (azure-apply)  ->  Destroy (saved tfplan)
 ```
 
-| Job | Runs on | Description |
-|---|---|---|
-| Lint | PR, push to `main` | `terraform fmt -check`, `terraform validate`, TFLint (azurerm ruleset) |
-| Plan | PR, push to `main` | OIDC login, `terraform plan`, result in job summary and PR comment |
-| Apply | push to `main` only | `terraform apply -auto-approve` |
-| Destroy | manual (`workflow_dispatch`) | `terraform destroy -auto-approve` after confirmation input |
+- Pipelines trigger only when relevant paths change (`labs/lab2/**` or `labs/lab3/**` and their workflow files).
+- On `main`, if Terraform detects no infrastructure changes (e.g., Python-only PRs in Lab 3), `Approve` and `Apply` are skipped and `Deploy FastAPI App` runs automatically after `App Test`.
+- Because this repository is public, raw `tfplan` files are never uploaded as artifacts; only a SHA-256 fingerprint of planned resource actions is passed between `plan` and `apply`/`destroy`.
 
-The pipeline only triggers when files in `labs/lab2/` or the workflow file change.
+### GitHub Governance & Configuration
 
-### GitHub configuration required
+- **Branch Protection on `main`:** Pull Request with at least **1 approving review** required (`enforce_admins: true`), no force-push, no branch deletion.
+- **Environments:**
+  - `azure` — OIDC federated credential target for `id-group2-github`
+  - `azure-apply` — Required Reviewer (`Manu-Zaser`), restricted to branch `main` (gates `apply` and `destroy`)
+- **Repository variables (not secrets):** `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`
+- **Managed identity roles (`id-group2-github`):** *Contributor*, *Role Based Access Control Administrator*, *Key Vault Secrets Officer* (subscription), and *Storage Blob Data Contributor* (state storage account).
 
-- Environment: `azure`
-- Repository **variables** (not secrets): `AZURE_CLIENT_ID`, `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`
-- Federated credential on the managed identity for `FH-Technikum-CLCO/group2`, entity *Environment* `azure`
-- Roles for the managed identity: *Contributor* (subscription) and *Storage Blob Data Contributor* (state storage account)
+## Local Usage (Optional)
 
-## Working with this repository
-
-1. Create a branch and make changes in `labs/lab2/`.
-2. Open a pull request to `main`. Lint and Plan run; review the plan in the PR comment.
-3. Merge. The push to `main` runs Apply.
-4. To remove all resources: *Actions → Lab 2 - Terraform → Run workflow* and enter `destroy`.
-
-### Local usage (optional)
-
-Requires Terraform >= 1.9, TFLint and Azure CLI.
+### Terraform checks (Lab 2 or Lab 3)
+Requires Terraform `>= 1.9, < 2.0`, TFLint, and Azure CLI (`az login`).
 
 ```bash
-az login
-cd labs/lab2
+cd labs/lab3   # or labs/lab2
 terraform init -backend-config=backend.hcl
-terraform fmt -check -recursive
+terraform fmt -check -recursive -diff
 terraform validate
-tflint --init && tflint
+tflint --init && tflint --format compact
 terraform plan
 ```
 
-Do not commit state files, plan files or `*.tfvars` (they are in `.gitignore`).
+### Run & test the Lab 3 FastAPI app locally
+Runs locally without Azure credentials using the automatic in-memory fallback repositories:
+
+```bash
+cd labs/lab3/app
+python -m venv .venv
+source .venv/bin/activate        # Windows PowerShell: .\.venv\Scripts\Activate.ps1
+pip install -r requirements-dev.txt
+PYTHONPATH=. pytest -v           # Windows PowerShell: $env:PYTHONPATH="."; pytest -v
+uvicorn main:app --reload        # http://127.0.0.1:8000
+```
+
+Do not commit state files, plan files, `*.tfvars`, `.venv/`, or `local/` (all excluded via `.gitignore`).
 
 ## Documentation
 
-See [docs/lab2-documentation.md](docs/lab2-documentation.md) for architecture, step-by-step walkthrough, troubleshooting and manual steps.
+- [Lab 2 Documentation](docs/lab2-documentation.md)
+- [Lab 3 Documentation](docs/lab3-documentation.md)
+- [Lab 3 Teammate & AI Agent Handoff](docs/lab3-handoff.md)

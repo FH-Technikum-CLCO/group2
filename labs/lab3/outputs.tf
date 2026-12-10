@@ -32,3 +32,13 @@ output "key_vault_uri" {
   description = "Vault URI of the Lab 3 Key Vault."
   value       = azurerm_key_vault.this.vault_uri
 }
+
+output "log_analytics_workspace_name" {
+  description = "Name of the Lab 3 Log Analytics Workspace."
+  value       = azurerm_log_analytics_workspace.this.name
+}
+
+output "application_insights_name" {
+  description = "Name of the Lab 3 Application Insights instance."
+  value       = azurerm_application_insights.this.name
+}

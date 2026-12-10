@@ -13,6 +13,7 @@ class Settings:
     users_table_name: str = "users"
     key_vault_url: str = ""
     session_secret_name: str = "session-secret"
+    appinsights_connection_string: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -23,4 +24,7 @@ class Settings:
             key_vault_url=os.getenv("KEY_VAULT_URL", "").strip(),
             session_secret_name=os.getenv("SESSION_SECRET_NAME", "session-secret").strip()
             or "session-secret",
+            appinsights_connection_string=os.getenv(
+                "APPLICATIONINSIGHTS_CONNECTION_STRING", ""
+            ).strip(),
         )

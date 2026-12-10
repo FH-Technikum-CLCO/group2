@@ -204,6 +204,34 @@ Branched `lab3/todo-auth-features` off updated `main` (after PR #3 `lab3/base-to
 5. **Automated tests (`labs/lab3/app/tests/test_app.py`):**
    - Expanded test suite to **13 passing `pytest` tests** covering unauthenticated `401` guards, public `/health` & `/`, register/duplicate `409`/logout/login/wrong password `401`, tampered cookies, `X-Forwarded-Proto` `Secure` cookie flag, ToDo CRUD + toggle + status filters, strict 2-user isolation (`GET` returns `[]`, cross-user `PATCH`/`DELETE` return `404`), scrypt/token unit helpers, and mocked Azure Table repository operations.
 
+### Step 7 – PR #3 Implementation (`lab3/monitoring`: Monitoring & Observability)
+Implemented Azure monitoring infrastructure and OpenTelemetry instrumentation on branch `lab3/monitoring`:
+
+1. **Terraform infrastructure (`labs/lab3/main.tf` & `labs/lab3/outputs.tf`):**
+   - Added `azurerm_log_analytics_workspace.this` (`log-group2-lab3`, SKU `PerGB2018`, 30-day retention, region `germanywestcentral`).
+   - Added workspace-based `azurerm_application_insights.this` (`appi-group2-lab3`, `application_type = "web"`, linked to `azurerm_log_analytics_workspace.this.id`).
+   - Extended `azurerm_linux_web_app.this.app_settings` with `APPLICATIONINSIGHTS_CONNECTION_STRING` (sourced directly from `azurerm_application_insights.this.connection_string`) and `OTEL_SERVICE_NAME = "group2-lab3-todo"` while leaving all existing `app_settings` untouched.
+   - Added non-sensitive outputs `log_analytics_workspace_name` and `application_insights_name` (the connection string is never exposed as a non-sensitive output).
+   - Expected Terraform plan: **`+2 to add`** (`azurerm_log_analytics_workspace.this`, `azurerm_application_insights.this`), **`~1 to change`** (`azurerm_linux_web_app.this`), **`0 to destroy`**.
+2. **FastAPI OpenTelemetry instrumentation (`labs/lab3/app/`):**
+   - Added `azure-monitor-opentelemetry>=1.6.0,<2.0.0` to `requirements.txt` (auto-instruments FastAPI/ASGI requests, `urllib3`/`requests` dependency calls to Table Storage & Key Vault, and Python logging).
+   - Added `appinsights_connection_string` (loaded from `APPLICATIONINSIGHTS_CONNECTION_STRING`) in `config.py`.
+   - Isolated telemetry initialization in `telemetry.py` (`configure_telemetry(settings) -> str`), guarded by an idempotency flag so repeated `create_app()` calls never double-configure OpenTelemetry:
+     - Returns `"local"` when no connection string is configured (local dev & `pytest`).
+     - Returns `"connected"` after calling `configure_azure_monitor(...)`.
+     - Catches initialization errors, logs a warning, and returns `"degraded"` so telemetry issues can never crash the app or break `GET /health`.
+   - Kept changes in `main.py` minimal (calling `configure_telemetry` during `create_app()` and exposing `telemetry` status in `HealthResponse` via `schemas.py`) to avoid merge conflicts with PR #2.
+3. **Tests & local verification:**
+   - Combined test suite reaches **16 passing `pytest` tests** covering auth, user isolation, CRUD/toggle/filter, local telemetry fallback (`"local"`), idempotent initialization (`"connected"`), and degraded fallback (`"degraded"` with `GET /health` returning HTTP `200`).
+   - Verified locally with `terraform fmt -check -recursive -diff`, `terraform init -backend=false`, `terraform validate`, `tflint --init && tflint --format compact`, and `pytest -v`.
+4. **Viewing Live Telemetry & Application Map in the Azure Portal (Post-Deploy):**
+   - After merging PR #3, `Manu-Zaser` approves `azure-apply` so Terraform provisions `log-group2-lab3` + `appi-group2-lab3` and updates the Web App settings, followed by `Deploy FastAPI App`.
+   - Send a few requests to the live Web App (`/`, `/health`, `/api/todos`) and allow **2–5 minutes** for initial telemetry ingestion.
+   - In the Azure Portal, open Resource Group **`rg-group2-lab3`** → Application Insights **`appi-group2-lab3`**:
+     - **Investigate → Transaction search / Performance / Failures:** Inspect live HTTP requests, latency distributions, failed requests, and outbound dependency calls to Azure Table Storage and Key Vault.
+     - **Investigate → Application Map:** View the live service topology showing `group2-lab3-todo` connected to its downstream Azure Table Storage and Key Vault dependencies.
+     - **Monitoring → Logs** (backed by **`log-group2-lab3`**): Run KQL queries such as `requests | top 20 by timestamp desc` or `dependencies | top 20 by timestamp desc`.
+
 *(Next steps will be logged here as we execute them.)*
 
 ---
@@ -223,6 +251,7 @@ Branched `lab3/todo-auth-features` off updated `main` (after PR #3 `lab3/base-to
 - [x] **Choose backend stack:** Python (**FastAPI**).
 - [x] **Run one-time Azure prep:** Registered the 4 missing resource providers, added `Role Based Access Control Administrator` & `Key Vault Secrets Officer` to `id-group2-github`, and added `Storage Blob Data Contributor` on `terraformcloudcomp` for all teammates.
 - [x] **Implement PR #1 (`lab3/base-todo`):** Terraform config (`labs/lab3/`), GitHub Actions workflow (`.github/workflows/lab3-terraform.yml` + app deployment), and working base FastAPI ToDo app.
-- [x] **Merge & deploy PR #1:** Teammate approved & merged PR #3 (`lab3/base-todo`) into `main`.
-- [x] **Implement PR #2 (`lab3/todo-auth-features`):** Registration, login/logout with Key Vault-signed `HttpOnly` cookies, per-user isolation (`PartitionKey = username`), toggle done/open, status filters (*All / Open / Done*), UI updates, and 13 passing `pytest` tests.
-- [ ] **Merge & verify PR #2 + PR #3:** Merge PR #2 (auto-deploys FastAPI app without Terraform changes) and PR #3 (`lab3/monitoring` for Log Analytics + Application Insights), then run the live end-to-end verification in Azure.
+- [x] **Merge PR #1 (`lab3/base-todo`):** Approved & merged into `main`.
+- [x] **Implement & merge PR #2 (`lab3/todo-auth-features`):** Registration, login/logout with Key Vault-signed `HttpOnly` cookies, per-user isolation (`PartitionKey = username`), toggle done/open, status filters (*All / Open / Done*), UI updates, and 13 passing `pytest` tests.
+- [x] **Implement PR #3 (`lab3/monitoring`):** Added Log Analytics Workspace (`log-group2-lab3`), Application Insights (`appi-group2-lab3`), OpenTelemetry wiring (`telemetry.py`), unit tests (16 total), and portal observability guide.
+- [ ] **Deploy & verify live in Azure:** `Manu-Zaser` approves `azure-apply` on `main`, Terraform provisions all 14 resources, `Deploy FastAPI App` deploys the combined app, and we verify live multi-user ToDos + *Application Map* in `appi-group2-lab3`.

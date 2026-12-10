@@ -81,6 +81,27 @@ resource "azurerm_key_vault_secret" "session_secret" {
 }
 
 # ------------------------------------------------------------------------------
+# Monitoring & Observability (Log Analytics Workspace + Application Insights)
+# ------------------------------------------------------------------------------
+resource "azurerm_log_analytics_workspace" "this" {
+  name                = "log-${var.project}-${var.environment}"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+  tags                = local.tags
+}
+
+resource "azurerm_application_insights" "this" {
+  name                = "appi-${var.project}-${var.environment}"
+  location            = azurerm_resource_group.this.location
+  resource_group_name = azurerm_resource_group.this.name
+  workspace_id        = azurerm_log_analytics_workspace.this.id
+  application_type    = "web"
+  tags                = local.tags
+}
+
+# ------------------------------------------------------------------------------
 # Azure App Service Plan + Linux Web App (FastAPI)
 # ------------------------------------------------------------------------------
 resource "azurerm_service_plan" "this" {
@@ -115,13 +136,15 @@ resource "azurerm_linux_web_app" "this" {
   }
 
   app_settings = {
-    SCM_DO_BUILD_DURING_DEPLOYMENT = "true"
-    WEBSITES_PORT                  = "8000"
-    STORAGE_TABLE_ENDPOINT         = azurerm_storage_account.this.primary_table_endpoint
-    TODOS_TABLE_NAME               = azurerm_storage_table.todos.name
-    USERS_TABLE_NAME               = azurerm_storage_table.users.name
-    KEY_VAULT_URL                  = azurerm_key_vault.this.vault_uri
-    SESSION_SECRET_NAME            = azurerm_key_vault_secret.session_secret.name
+    SCM_DO_BUILD_DURING_DEPLOYMENT        = "true"
+    WEBSITES_PORT                         = "8000"
+    STORAGE_TABLE_ENDPOINT                = azurerm_storage_account.this.primary_table_endpoint
+    TODOS_TABLE_NAME                      = azurerm_storage_table.todos.name
+    USERS_TABLE_NAME                      = azurerm_storage_table.users.name
+    KEY_VAULT_URL                         = azurerm_key_vault.this.vault_uri
+    SESSION_SECRET_NAME                   = azurerm_key_vault_secret.session_secret.name
+    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.this.connection_string
+    OTEL_SERVICE_NAME                     = "group2-lab3-todo"
   }
 
   tags = local.tags

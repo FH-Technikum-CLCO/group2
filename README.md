@@ -8,10 +8,10 @@ Infrastructure is provisioned on Microsoft Azure with **Terraform** (remote stat
 | Path | Content |
 |---|---|
 | `labs/lab2/` | Lab 2 Terraform configuration (Resource Group + Storage Account & private container) |
-| `labs/lab3/` | Lab 3 Terraform configuration (App Service, Table Storage, Key Vault, RBAC, Log Analytics & Application Insights) |
-| `labs/lab3/app/` | Lab 3 multi-user **FastAPI** ToDo web app (`pytest` suite included) |
+| `labs/lab3/` | Lab 3 Terraform configuration (Container Apps, ACR, Table Storage, Key Vault, RBAC, Log Analytics & Application Insights) |
+| `labs/lab3/app/` | Lab 3 multi-user **FastAPI** ToDo web app (`Dockerfile` + `pytest` suite included) |
 | `.github/workflows/lab2-terraform.yml` | Lab 2 CI/CD pipeline (lint, plan, manual approval, apply, manual destroy) |
-| `.github/workflows/lab3-terraform.yml` | Lab 3 CI/CD pipeline (FastAPI tests, Terraform lint/plan/approve/apply, zip app deploy + `/health` check, manual destroy) |
+| `.github/workflows/lab3-terraform.yml` | Lab 3 CI/CD pipeline (FastAPI tests, Terraform lint/plan/approve/apply, Docker/ACR Container App deploy + `/health` check, manual destroy) |
 | `docs/lab2-documentation.md` | Detailed Lab 2 architecture, walkthrough, and troubleshooting |
 | `docs/lab3-documentation.md` | Detailed Lab 3 architecture, walkthrough, AI workflow, and presentation outline |
 | `docs/lab3-handoff.md` | Parallel teammate & AI agent handoff specification for PR #2 and PR #3 |
@@ -26,11 +26,11 @@ Infrastructure is provisioned on Microsoft Azure with **Terraform** (remote stat
 ### Lab 3 – Multi-User ToDo Mini App on Azure
 - **Region:** `germanywestcentral` (allowed across all teammates' Azure for Students subscriptions).
 - **Resources (`rg-group2-lab3`):**
-  - **Azure App Service Plan + Linux Web App** (Python 3.12, HTTPS-only, System-Assigned Managed Identity) running the **FastAPI** ToDo web UI and REST API
+  - **Azure Container Apps (`cae-group2-lab3` / `app-group2-lab3`) + Azure Container Registry (`acrgroup2lab3<suffix>`):** Serverless container hosting (Consumption plan, scales `0–2` replicas, HTTPS-only ingress) running the containerized **FastAPI** ToDo web UI and REST API
   - **Azure Storage Account (Table Storage):** `todos` (partitioned per user via `PartitionKey = username`) and `users`
   - **Azure Key Vault (RBAC):** stores the Terraform-generated `session-secret` used to sign `HttpOnly` session cookies (loaded at runtime via Managed Identity)
-  - **Least-Privilege RBAC:** *Storage Table Data Contributor* (Storage Account) and *Key Vault Secrets User* (Key Vault) assigned to the Web App's Managed Identity
-  - **Log Analytics Workspace (`log-group2-lab3`) + Application Insights (`appi-group2-lab3`):** OpenTelemetry request/dependency telemetry and Azure *Application Map*
+  - **User-Assigned Managed Identity (`id-group2-lab3-app`) + Least-Privilege RBAC:** *AcrPull* (ACR), *Storage Table Data Contributor* (Storage Account), and *Key Vault Secrets User* (Key Vault)
+  - **Log Analytics Workspace (`log-group2-lab3`) + Application Insights (`appi-group2-lab3`):** Container logs, OpenTelemetry request/dependency telemetry, and Azure *Application Map*
 - **Remote state:** `rg-terraform-state` / `terraformcloudcomp` / `tfstate` / `lab3.tfstate` (separate from Lab 2).
 - **App features:** User registration/login/logout (`scrypt` + Key Vault-signed `HttpOnly` cookies), strict per-user ToDo isolation, create/toggle/filter (*All / Open / Done*)/delete ToDos, public `/health` endpoint reporting storage, Key Vault, and telemetry status, plus 16 automated `pytest` tests.
 

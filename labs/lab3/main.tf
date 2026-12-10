@@ -10,7 +10,7 @@ locals {
   tags = merge(local.default_tags, var.tags)
 }
 
-# Suffix for globally unique Azure names (Storage Account, Key Vault, Web App).
+# Suffix for globally unique Azure names (Storage Account, Key Vault, Container Registry).
 resource "random_string" "suffix" {
   length  = 6
   upper   = false
@@ -53,7 +53,7 @@ resource "azurerm_storage_table" "users" {
 }
 
 # ------------------------------------------------------------------------------
-# Azure Key Vault + Session Signing Secret (used by Web App via Managed Identity)
+# Azure Key Vault + Session Signing Secret (used by Container App via Managed Identity)
 # ------------------------------------------------------------------------------
 resource "azurerm_key_vault" "this" {
   name                = "kv-${var.project}-${var.environment}-${random_string.suffix.result}"
@@ -102,65 +102,146 @@ resource "azurerm_application_insights" "this" {
 }
 
 # ------------------------------------------------------------------------------
-# Azure App Service Plan + Linux Web App (FastAPI)
+# Azure Container Registry (private, passwordless via RBAC - admin disabled)
 # ------------------------------------------------------------------------------
-resource "azurerm_service_plan" "this" {
-  name                = "asp-${var.project}-${var.environment}"
+resource "azurerm_container_registry" "this" {
+  name                = "acr${var.project}${var.environment}${random_string.suffix.result}"
   resource_group_name = azurerm_resource_group.this.name
   location            = azurerm_resource_group.this.location
-  os_type             = "Linux"
-  sku_name            = var.app_service_sku
+  sku                 = "Basic"
+  admin_enabled       = false
   tags                = local.tags
 }
 
-resource "azurerm_linux_web_app" "this" {
-  name                = "app-${var.project}-${var.environment}-${random_string.suffix.result}"
+# ------------------------------------------------------------------------------
+# User-Assigned Managed Identity + Least-Privilege RBAC for the Container App
+# Created BEFORE the Container App so AcrPull, Table Storage, and Key Vault
+# permissions are already in place when the app starts (no circular dependency).
+# ------------------------------------------------------------------------------
+resource "azurerm_user_assigned_identity" "app" {
+  name                = "id-${var.project}-${var.environment}-app"
   resource_group_name = azurerm_resource_group.this.name
   location            = azurerm_resource_group.this.location
-  service_plan_id     = azurerm_service_plan.this.id
-  https_only          = true
+  tags                = local.tags
+}
+
+resource "azurerm_role_assignment" "app_table_data" {
+  scope                = azurerm_storage_account.this.id
+  role_definition_name = "Storage Table Data Contributor"
+  principal_id         = azurerm_user_assigned_identity.app.principal_id
+}
+
+resource "azurerm_role_assignment" "app_kv_secrets" {
+  scope                = azurerm_key_vault.this.id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.app.principal_id
+}
+
+resource "azurerm_role_assignment" "app_acr_pull" {
+  scope                = azurerm_container_registry.this.id
+  role_definition_name = "AcrPull"
+  principal_id         = azurerm_user_assigned_identity.app.principal_id
+}
+
+# ------------------------------------------------------------------------------
+# Azure Container Apps Environment + FastAPI ToDo Container App
+# Replaced App Service because Azure for Students has quota = 0 for all App
+# Service SKUs (F1/B1/S1/...) across all allowed regions and blocks quota requests.
+# ------------------------------------------------------------------------------
+resource "azurerm_container_app_environment" "this" {
+  name                       = "cae-${var.project}-${var.environment}"
+  location                   = azurerm_resource_group.this.location
+  resource_group_name        = azurerm_resource_group.this.name
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
+  tags                       = local.tags
+}
+
+resource "azurerm_container_app" "this" {
+  name                         = "app-${var.project}-${var.environment}"
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  resource_group_name          = azurerm_resource_group.this.name
+  revision_mode                = "Single"
+  tags                         = local.tags
 
   identity {
-    type = "SystemAssigned"
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.app.id]
   }
 
-  site_config {
-    always_on           = var.app_service_sku != "F1"
-    minimum_tls_version = "1.2"
-    ftps_state          = "Disabled"
-    app_command_line    = "python -m uvicorn main:app --host 0.0.0.0 --port 8000"
+  registry {
+    server   = azurerm_container_registry.this.login_server
+    identity = azurerm_user_assigned_identity.app.id
+  }
 
-    application_stack {
-      python_version = "3.12"
+  secret {
+    name  = "appinsights-connection-string"
+    value = azurerm_application_insights.this.connection_string
+  }
+
+  ingress {
+    external_enabled           = true
+    target_port                = 8000
+    allow_insecure_connections = false
+
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
     }
   }
 
-  app_settings = {
-    SCM_DO_BUILD_DURING_DEPLOYMENT        = "true"
-    WEBSITES_PORT                         = "8000"
-    STORAGE_TABLE_ENDPOINT                = azurerm_storage_account.this.primary_table_endpoint
-    TODOS_TABLE_NAME                      = azurerm_storage_table.todos.name
-    USERS_TABLE_NAME                      = azurerm_storage_table.users.name
-    KEY_VAULT_URL                         = azurerm_key_vault.this.vault_uri
-    SESSION_SECRET_NAME                   = azurerm_key_vault_secret.session_secret.name
-    APPLICATIONINSIGHTS_CONNECTION_STRING = azurerm_application_insights.this.connection_string
-    OTEL_SERVICE_NAME                     = "group2-lab3-todo"
+  template {
+    min_replicas = 0
+    max_replicas = 2
+
+    container {
+      name   = "todo-app"
+      image  = "mcr.microsoft.com/k8se/quickstart:latest"
+      cpu    = 0.25
+      memory = "0.5Gi"
+
+      env {
+        name  = "AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.app.client_id
+      }
+      env {
+        name  = "STORAGE_TABLE_ENDPOINT"
+        value = azurerm_storage_account.this.primary_table_endpoint
+      }
+      env {
+        name  = "TODOS_TABLE_NAME"
+        value = azurerm_storage_table.todos.name
+      }
+      env {
+        name  = "USERS_TABLE_NAME"
+        value = azurerm_storage_table.users.name
+      }
+      env {
+        name  = "KEY_VAULT_URL"
+        value = azurerm_key_vault.this.vault_uri
+      }
+      env {
+        name  = "SESSION_SECRET_NAME"
+        value = azurerm_key_vault_secret.session_secret.name
+      }
+      env {
+        name        = "APPLICATIONINSIGHTS_CONNECTION_STRING"
+        secret_name = "appinsights-connection-string"
+      }
+      env {
+        name  = "OTEL_SERVICE_NAME"
+        value = "group2-lab3-todo"
+      }
+    }
   }
 
-  tags = local.tags
-}
+  depends_on = [
+    azurerm_role_assignment.app_table_data,
+    azurerm_role_assignment.app_kv_secrets,
+    azurerm_role_assignment.app_acr_pull,
+  ]
 
-# ------------------------------------------------------------------------------
-# Least-Privilege RBAC for the Web App's System-Assigned Managed Identity
-# ------------------------------------------------------------------------------
-resource "azurerm_role_assignment" "webapp_table_data" {
-  scope                = azurerm_storage_account.this.id
-  role_definition_name = "Storage Table Data Contributor"
-  principal_id         = azurerm_linux_web_app.this.identity[0].principal_id
-}
-
-resource "azurerm_role_assignment" "webapp_kv_secrets" {
-  scope                = azurerm_key_vault.this.id
-  role_definition_name = "Key Vault Secrets User"
-  principal_id         = azurerm_linux_web_app.this.identity[0].principal_id
+  # Image tag updates are managed by the CI/CD deploy-app job via `az containerapp update`.
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
 }

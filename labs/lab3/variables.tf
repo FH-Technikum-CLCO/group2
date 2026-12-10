@@ -21,17 +21,6 @@ variable "environment" {
   default     = "lab3"
 }
 
-variable "app_service_sku" {
-  description = "App Service Plan SKU (F1 = Free Tier, B1 = Basic)."
-  type        = string
-  default     = "F1"
-
-  validation {
-    condition     = contains(["F1", "B1", "B2"], var.app_service_sku)
-    error_message = "app_service_sku must be one of F1, B1, or B2."
-  }
-}
-
 variable "tags" {
   description = "Additional tags merged into the default tags."
   type        = map(string)

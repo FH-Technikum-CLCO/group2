@@ -96,14 +96,99 @@ Rather than using AI only to generate isolated code snippets, we built a documen
 
 | Time | Segment | What We Show Live |
 |---|---|---|
-| **0:00 – 1:30** | **Live App Demo** | Open the App Service URL → register/log in as User A → add, check off, filter, delete ToDos → reload page → log out & log in as User B to show per-user isolation |
-| **1:30 – 2:45** | **Azure Architecture & Terraform** | Walk through the connected services (`rg-group2-lab3`, App Service, Table Storage, Key Vault, Managed Identity/RBAC, Application Insights *Application Map*) + `lab3.tfstate` |
+| **0:00 – 1:30** | **Live App Demo** | Open the Container App HTTPS URL → register/log in as User A → add, check off, filter, delete ToDos → reload page → log out & log in as User B to show per-user isolation |
+| **1:30 – 2:45** | **Azure Architecture & Terraform** | Walk through the connected services (`rg-group2-lab3`, Container Apps + ACR, Table Storage, Key Vault, User-Assigned Managed Identity/RBAC, Application Insights *Application Map*) + `lab3.tfstate` (and explain why we switched from App Service due to Students quota `0`) |
 | **2:45 – 3:45** | **GitHub Collaboration** | Show the Pull Requests tab (PR #1 base → PR #2 auth/features → PR #3 monitoring by different teammates) + green GitHub Actions pipeline |
 | **3:45 – 4:45** | **Reproducible AI Setup** | Show how our coding agents (Claude & Gemini in Antigravity) are wired to `az` + `gh` CLI, local validation tools, and our structured Agent-to-Agent handoff (`docs/lab3-handoff.md` + per-PR initial prompts) so other groups can copy the exact workflow |
 
 ---
 
-## 6. Step-by-Step Walkthrough (Chronological Log)
+## 6. How the GitHub Actions Pipeline Works (Deep Dive)
+
+This section explains step by step how `.github/workflows/lab3-terraform.yml` tests the FastAPI app, validates and applies Terraform without `-auto-approve`, builds and deploys the Docker container to Azure Container Apps, and handles guarded manual teardown.
+
+### 6.1 End-to-End Pipeline Flow
+
+```mermaid
+flowchart LR
+  PR[Pull Request] --> T1[App Test<br/>pytest 16 tests]
+  PR --> L1[Terraform Lint<br/>fmt, validate, tflint]
+  L1 --> P1[Terraform Plan<br/>OIDC + PR comment]
+
+  Main[Push / Merge to main] --> T2[App Test]
+  Main --> L2[Terraform Lint]
+  L2 --> P2[Terraform Plan<br/>has_changes + SHA-256 hash]
+  P2 -->|has_changes = true| A2[Approve apply<br/>env: azure-apply<br/>Manu-Zaser]
+  A2 --> AP[Terraform Apply<br/>re-plan + hash check<br/>apply tfplan]
+  AP --> D[Deploy FastAPI App<br/>Docker build -> ACR -> Container App<br/>+ /health smoke check]
+  P2 -->|has_changes = false| D
+  T2 --> D
+
+  Manual[workflow_dispatch<br/>confirm_destroy = destroy] --> PD[Plan destroy<br/>-destroy -out=tfplan]
+  PD -->|has_changes = true| AD[Approve destroy<br/>env: azure-apply<br/>Manu-Zaser]
+  AD --> DES[Destroy<br/>re-plan + hash check<br/>apply tfplan]
+```
+
+### 6.2 Triggers, Path Filters, and Job Routing
+
+The workflow listens to three events (`on:`):
+1. **`pull_request`** (only when files under `labs/lab3/**` or `.github/workflows/lab3-terraform.yml` change)
+2. **`push` to `main`** (same path filter — editing `README.md` or `docs/**` does **not** trigger Terraform or app deployment)
+3. **`workflow_dispatch`** (manual trigger in the GitHub Actions UI requiring input `confirm_destroy = destroy`)
+
+| Trigger / Scenario | `app-test` | `lint` | `plan` | `approve` + `apply` | `deploy-app` | `plan-destroy` → `approve-destroy` → `destroy` |
+|---|---|---|---|---|---|---|
+| Pull Request (`labs/lab3/**`) | Runs | Runs | Runs + PR comment | Skipped | Skipped | Skipped |
+| Merge to `main` (Terraform + App changed) | Runs | Runs | Runs (`has_changes=true`) | Pauses for `Manu-Zaser`, then applies saved plan | Runs after `apply` & `app-test` succeed | Skipped |
+| Merge to `main` (Python-only PR, e.g. PR #2) | Runs | Runs | Runs (`has_changes=false`) | Skipped | Runs automatically after `app-test` & `plan` | Skipped |
+| Merge to `main` (Reviewer rejects `approve`) | Runs | Runs | Runs (`has_changes=true`) | Rejected / skipped | **Skipped** (never deploys unapproved infra) | Skipped |
+| Manual `workflow_dispatch` (`destroy`) | Skipped | Skipped | Skipped | Skipped | Skipped | Runs full 3-step approved teardown |
+
+### 6.3 Two-Layer Governance, Concurrency & State Locking
+
+- **Layer 1 – GitHub Branch Protection on `main`:** Direct pushes to `main` are blocked; every merge requires a Pull Request with at least **1 approving review** (`enforce_admins: true`, no force-push, no branch deletion).
+- **Layer 2 – GitHub Environment `azure-apply`:** Configured with **Required Reviewer `Manu-Zaser`** and deployment branch policy restricted to **`main`**. Gates both `approve` (apply) and `approve-destroy` (destroy).
+- **Per-ref concurrency (`group: lab3-terraform-${{ github.ref }}`, `cancel-in-progress: false`):**
+  - All runs on `main` are serialized (never cancelled mid-apply, preventing half-provisioned state or stale locks).
+  - PRs each get their own concurrency group so a `main` run waiting for approval never blocks PR plan runs.
+- **Azure Blob Lease (`-lock-timeout=5m`):** Terraform locks `terraformcloudcomp/tfstate/lab3.tfstate` via an Azure Storage blob lease; `-lock-timeout=5m` waits up to 5 minutes instead of failing immediately if a PR plan overlaps with an apply.
+- **OIDC Authentication (Zero Static Secrets):** Jobs that touch Azure (`plan`, `apply`, `deploy-app`, `plan-destroy`, `destroy`) use `environment: azure` + `permissions: id-token: write`. Both `azure/login@v2` and Terraform (`ARM_USE_OIDC=true`, `ARM_USE_AZUREAD=true`) exchange a short-lived GitHub OIDC JWT for an Entra ID access token for `id-group2-github`. No client secrets, storage keys, or ACR admin passwords exist.
+
+### 6.4 Job-by-Job Walkthrough
+
+Every job runs on a fresh `ubuntu-latest` runner (no shared disk between jobs):
+
+1. **`app-test` (App Test – FastAPI, no Azure access):**
+   - Sets up Python `3.12` (with pip cache), installs `labs/lab3/app/requirements-dev.txt`, and runs `PYTHONPATH=. pytest -v` (16 automated tests covering auth, cookie signing, `X-Forwarded-Proto`, strict 2-user isolation, CRUD/toggle/filter, mocked Azure Table calls, and OpenTelemetry fallbacks).
+2. **`lint` (Terraform Lint, no Azure access):**
+   - Runs `terraform fmt -check -recursive -diff`, `terraform init -backend=false -input=false`, `terraform validate`, and `tflint` (pinned `v0.66.0` with the `azurerm` 0.27.0 ruleset) before any Azure credentials are requested.
+3. **`plan` (Terraform Plan, `needs: lint`, `environment: azure`):**
+   - Logs in via OIDC, initializes `lab3.tfstate` via `backend.hcl`, and runs `terraform plan -input=false -no-color -lock-timeout=5m -detailed-exitcode -out=tfplan`.
+   - Exit codes: `0` = no changes (`has_changes=false`), `2` = changes planned (`has_changes=true`), `1` = error (fails job).
+   - **Plan Fingerprint (Public-Repo Safe):** Runs `terraform show -json tfplan | jq -c "$CHANGES_FILTER"` to extract a sorted list of `{address, actions}` for every non-`no-op` resource and hashes it with `sha256sum` (`changes_hash`). Because this repository is **public**, the raw `tfplan` file (which contains state/secret values) is **never uploaded as a GitHub Artifact** — only the hash leaves the job.
+   - Writes the readable change list + plan output to `$GITHUB_STEP_SUMMARY` and posts/updates an idempotent PR comment marked with `<!-- lab3-terraform-plan -->`.
+4. **`approve` (Manual Approval Gate, `environment: azure-apply`, no Azure access):**
+   - Runs only on `push` to `main` when `has_changes == 'true'`. Pauses until `Manu-Zaser` reviews the Plan summary and clicks **Review deployments → Approve and deploy**.
+5. **`apply` (Terraform Apply, `needs: [plan, approve]`, `environment: azure`):**
+   - Runs `terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan` again and computes the fingerprint of the fresh plan.
+   - **Strict Hash Verification:** Compares `actual` against `APPROVED_HASH` from the `plan` job. If anything drifted in Azure or state while waiting for approval, the job aborts **before** touching any resource.
+   - Executes `terraform apply -input=false -lock-timeout=5m tfplan`. Because Terraform applies a verified saved plan file, **no `-auto-approve` flag is used**, and Terraform itself rejects the file if the state changed after planning.
+6. **`deploy-app` (Deploy FastAPI App, `needs: [app-test, plan, apply]`, `environment: azure`):**
+   - **Smart Condition:** Runs on `push` to `main` only if `app-test` succeeded, `plan` succeeded, AND either `apply` succeeded OR (`apply` was skipped because `has_changes == 'false'`). If `approve` was rejected or `apply` failed, `deploy-app` is skipped.
+   - **Passwordless Container Build & Deploy:**
+     1. Installs/upgrades the `containerapp` Azure CLI extension (`az extension add --name containerapp --upgrade --yes`).
+     2. Discovers the ACR (`acrgroup2lab3...`) and Container App (`app-group2-lab3`) in `rg-group2-lab3`.
+     3. Authenticates Docker to ACR via OIDC (`az acr login --name "$ACR_NAME"` — uses `id-group2-github`'s `Contributor` role, zero registry passwords).
+     4. Builds `labs/lab3/app/Dockerfile` and pushes both `lab3-todo:<12-char-git-sha>` and `lab3-todo:latest`.
+     5. Updates the Container App revision via `az containerapp update --image "$IMAGE"`. Because `labs/lab3/main.tf` defines `lifecycle { ignore_changes = [template[0].container[0].image] }`, updating the image tag in CI never causes Terraform drift on the next run.
+   - **Live `/health` Smoke Check:** Polls `https://<fqdn>/health` (up to 18 attempts × 10s = 180s) and writes the live HTTPS URL, deployed image tag, and `/health` JSON response into `$GITHUB_STEP_SUMMARY`.
+7. **`plan-destroy` → `approve-destroy` → `destroy` (Guarded Manual Teardown):**
+   - Triggered only via `workflow_dispatch` with `confirm_destroy == 'destroy'`.
+   - Uses the exact same 3-step no-`-auto-approve` pattern: `terraform plan -destroy -out=tfplan` + fingerprint → manual approval by `Manu-Zaser` in `azure-apply` → re-plan destroy + fingerprint check → `terraform apply -input=false -lock-timeout=5m tfplan`. Deletes only resources tracked in `lab3.tfstate` and never touches `rg-terraform-state` or `lab2.tfstate`.
+
+---
+
+## 7. Step-by-Step Walkthrough (Chronological Log)
 
 > This section is updated continuously as we complete each step.
 
@@ -273,7 +358,7 @@ We registered the read-only `Microsoft.Quota` provider and queried App Service q
 
 ---
 
-## 7. Issues Encountered & Troubleshooting
+## 8. Issues Encountered & Troubleshooting
 
 | Phase | Finding / Issue | Root Cause | Resolution / Planned Fix |
 |---|---|---|---|
@@ -284,7 +369,7 @@ We registered the read-only `Microsoft.Quota` provider and queried App Service q
 
 ---
 
-## 8. Progress & Next Steps
+## 9. Progress & Next Steps
 
 - [x] **Choose backend stack:** Python (**FastAPI**).
 - [x] **Run one-time Azure prep:** Registered the 4 missing resource providers, added `Role Based Access Control Administrator` & `Key Vault Secrets Officer` to `id-group2-github`, and added `Storage Blob Data Contributor` on `terraformcloudcomp` for all teammates.

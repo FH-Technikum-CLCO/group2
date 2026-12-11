@@ -10,11 +10,15 @@ Infrastructure is provisioned on Microsoft Azure with **Terraform** (remote stat
 | `labs/lab2/` | Lab 2 Terraform configuration (Resource Group + Storage Account & private container) |
 | `labs/lab3/` | Lab 3 Terraform configuration (Container Apps, ACR, Table Storage, Key Vault, RBAC, Log Analytics & Application Insights) |
 | `labs/lab3/app/` | Lab 3 multi-user **FastAPI** ToDo web app (`Dockerfile` + `pytest` suite included) |
+| `labs/lab4/` | Lab 4 security scripts & scanner configuration (`assign-policies.ps1`, `trivy.yaml`) |
 | `.github/workflows/lab2-terraform.yml` | Lab 2 CI/CD pipeline (lint, plan, manual approval, apply, manual destroy) |
 | `.github/workflows/lab3-terraform.yml` | Lab 3 CI/CD pipeline (FastAPI tests, Terraform lint/plan/approve/apply, Docker/ACR Container App deploy + `/health` check, manual destroy) |
+| `.github/workflows/lab4-security-scan.yml` | Lab 4 DevSecOps pipeline (SHA-pinned checkout + SHA-256 verified Trivy secret, IaC, Dockerfile & image scans) |
+| `.github/dependabot.yml` | Automated dependency update PRs (`pip`, `docker`, `terraform`, `github-actions`) |
 | `docs/lab2-documentation.md` | Detailed Lab 2 architecture, walkthrough, and troubleshooting |
 | `docs/lab3-documentation.md` | Detailed Lab 3 architecture, walkthrough, AI workflow, and presentation outline |
 | `docs/lab3-handoff.md` | Parallel teammate & AI agent handoff specification for PR #2 and PR #3 |
+| `docs/lab4-security-concept.md` | Lab 4 security concept for Lab 3 (regulations & OWASP, Azure Policy, Trivy findings, identity & network) |
 | `docs/images/` | Screenshots used in the documentation |
 
 ## Labs at a glance
@@ -90,3 +94,4 @@ Do not commit state files, plan files, `*.tfvars`, `.venv/`, or `local/` (all ex
 - [Lab 2 Documentation](docs/lab2-documentation.md)
 - [Lab 3 Documentation](docs/lab3-documentation.md)
 - [Lab 3 Teammate & AI Agent Handoff](docs/lab3-handoff.md)
+- [Lab 4 Security Concept](docs/lab4-security-concept.md)

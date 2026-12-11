@@ -1,0 +1,17 @@
+# Trivy configuration for Lab 4 security scanning (IaC, Dockerfile, dependencies, secrets)
+# Used by .github/workflows/lab4-security-scan.yml and local scans.
+
+severity:
+  - CRITICAL
+  - HIGH
+  - MEDIUM
+
+scan:
+  skip-dirs:
+    - "**/.venv"
+    - "**/.terraform"
+    - "**/.pytest_cache"
+    - "**/__pycache__"
+    - "local"
+
+format: table

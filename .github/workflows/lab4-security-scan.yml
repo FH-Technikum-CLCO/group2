@@ -1,0 +1,65 @@
+name: Lab 4 - Security Scan
+
+on:
+  pull_request:
+    paths:
+      - "labs/lab3/**"
+      - "labs/lab4/**"
+      - ".github/workflows/lab4-security-scan.yml"
+      - ".github/dependabot.yml"
+  push:
+    branches: [main]
+    paths:
+      - "labs/lab3/**"
+      - "labs/lab4/**"
+      - ".github/workflows/lab4-security-scan.yml"
+      - ".github/dependabot.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+
+jobs:
+  trivy-scan:
+    name: Trivy (IaC, Secrets & Container Image)
+    runs-on: ubuntu-latest
+    steps:
+      # Pinned to full commit SHA (OWASP A03:2025 supply-chain protection)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # Install official Trivy CLI directly with SHA-256 verification instead of a mutable third-party action tag
+      - name: Install verified Trivy CLI
+        run: |
+          TARBALL="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          curl -fsSL "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${TARBALL}" -o "${RUNNER_TEMP}/${TARBALL}"
+          echo "${TRIVY_SHA256}  ${RUNNER_TEMP}/${TARBALL}" | sha256sum -c -
+          tar -xzf "${RUNNER_TEMP}/${TARBALL}" -C "${RUNNER_TEMP}" trivy
+          sudo install -m 0755 "${RUNNER_TEMP}/trivy" /usr/local/bin/trivy
+          trivy --version
+
+      - name: Scan repository for leaked secrets (blocking)
+        run: |
+          trivy fs --config labs/lab4/trivy.yaml --scanners secret --exit-code 1 .
+
+      - name: Scan Lab 3 Terraform & Dockerfile misconfigurations
+        run: |
+          {
+            echo "## Trivy IaC & Dockerfile Scan (\`labs/lab3\`)"
+            echo '```text'
+            trivy config --config labs/lab4/trivy.yaml --exit-code 0 labs/lab3
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build Lab 3 Docker image & scan OS + Python dependencies
+        run: |
+          docker build -t lab3-todo:scan labs/lab3/app
+          {
+            echo "## Trivy Container Image Vulnerability Scan (\`labs/lab3/app/Dockerfile\`)"
+            echo '```text'
+            trivy image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 0 lab3-todo:scan
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

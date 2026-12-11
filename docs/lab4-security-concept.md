@@ -62,7 +62,7 @@ Based on **OWASP Top 10:2025 for Web Applications**, these are the three highest
   - Container hardening in `labs/lab3/app/Dockerfile`: minimal `python:3.12-slim` image, non-root user `appuser` (UID `10001`), `.dockerignore` excludes tests and dev dependencies.
   - Cookie hardening in `labs/lab3/app/auth.py`: `HttpOnly`, `SameSite=Lax`, and `Secure` enabled automatically behind HTTPS proxy (`X-Forwarded-Proto`).
 - **Planned / Lab 4 Hardening:**
-  - Enforce guardrails at the Azure control plane with **Azure Policy** (Block 2) and catch IaC/container misconfigurations automatically on every PR with **Trivy & Checkov** (Block 3).
+  - Enforce guardrails at the Azure control plane with **Azure Policy** (Block 2) and catch IaC/container misconfigurations automatically on every PR with **Trivy** (Block 3).
 
 #### 3. `A03:2025` – Software Supply Chain Failures *(New in OWASP Top 10:2025)*
 - **Threat in Lab 3:**
@@ -73,9 +73,9 @@ Based on **OWASP Top 10:2025 for Web Applications**, these are the three highest
   - Terraform provider cryptographic hashes are pinned in `labs/lab3/.terraform.lock.hcl`.
   - Production deployments require PR review (`main` branch protection) plus manual `azure-apply` approval (no `-auto-approve`).
 - **Planned / Lab 4 Hardening (implemented in Block 3):**
-  - Enable **Dependabot** (`.github/dependabot.yml`) for Python (`pip`), Docker, Terraform, and GitHub Actions.
-  - Add automated **Trivy** + **Checkov** security scanning workflow on every PR and push.
-  - **Pin third-party GitHub Actions to full commit SHAs** rather than mutable version tags to prevent supply-chain tag hijacking (implemented in `lab4-security-scan.yml`; the existing Lab 2/Lab 3 pipelines still use version tags such as `actions/checkout@v4` and are tracked by Dependabot `github-actions` updates as the next hardening step).
+  - Enable **Dependabot** (`.github/dependabot.yml`) for Python (`pip`), Docker, Terraform, and GitHub Actions (configured with per-ecosystem `groups:` to avoid PR floods and explicit `ignore:` rules for breaking major bumps).
+  - Add automated **Trivy** security scanning workflow (`.github/workflows/lab4-security-scan.yml`) on every PR and push.
+  - **Pin third-party GitHub Actions to full commit SHAs** rather than mutable version tags to prevent supply-chain tag hijacking (implemented in `lab4-security-scan.yml`, updated to `v7.0.1` via PR #22; Lab 2/Lab 3 pipelines were also upgraded to Node.js 24-compatible major action versions such as `actions/checkout@v7` and `azure/login@v3` in PR #22).
 
 > **Additional Controls Already Covered (Honorable Mentions):**
 > - **`A04` Cryptographic Failures & `A07` Authentication Failures:** Passwords are hashed with stdlib `hashlib.scrypt` (`N=16384, r=8, p=1`) + 16-byte random per-user salt and verified in constant time (`hmac.compare_digest`); session cookies are signed with a 48-character Terraform-generated secret stored in Azure Key Vault. *Known production improvement:* add login rate-limiting / brute-force protection.
@@ -92,7 +92,7 @@ Read-only inspection (`az policy assignment list`) of our Lab 3 deployment subsc
 
 ### 2.2 Selected Built-in Policies for the Deployment Subscription
 
-> **Status:** Assignment pending (executed by a subscription member with `Owner` / `Resource Policy Contributor` via `labs/lab4/assign-policies.ps1` before the 17.12 presentation). The *Lab 3 Compliance* column below is based on a read-only pre-check (`az storage account list`, `az acr list`) of all existing resources in the subscription, so assigning these `Deny` policies does **not** break any existing Lab 2/Lab 3/remote-state resource.
+> **Status:** **Assigned & active** on the Group 2 deployment subscription via `labs/lab4/assign-policies.ps1` (all 4 `Deny` assignments verified via `az policy assignment list` and on-demand compliance scan triggered). All existing Lab 2, Lab 3, and remote-state resources were pre-checked as compliant before assignment so nothing is disrupted.
 
 We selected **four free Built-in Azure Policies** directly aligned with our Lab 3 resources (`stgroup2lab3*`, `kv-group2-lab3-*`, `acrgroup2lab3*`) and our top OWASP 2025 risks (`A01`, `A02`):
 
@@ -181,7 +181,9 @@ Running `trivy config --config labs/lab4/trivy.yaml labs/lab3` and `trivy fs --c
 | **`AZU-0057`** | `MEDIUM` | `azurerm_storage_account.this` | Storage Analytics logging is not enabled on the storage account. | **Accepted in Student Lab (partially mitigated by Application Insights dependency telemetry).** Application Insights already traces outbound Table Storage calls from FastAPI. **Production fix:** Add `azurerm_monitor_diagnostic_setting` forwarding Storage `StorageRead`/`StorageWrite`/`StorageDelete` logs to `log-group2-lab3`. |
 | **`AZU-0061`** | `MEDIUM` | `azurerm_storage_account.this` | `infrastructure_encryption_enabled` (double encryption) is not enabled. | **Accepted in Student Lab.** Azure Storage already encrypts all data at rest with AES-256 (SSE); infrastructure encryption adds a second hardware-level encryption layer that requires recreating the storage account (`ForceNew`). **Production fix:** Enable `infrastructure_encryption_enabled = true` at initial creation for regulated workloads. |
 
-> **Key DevSecOps Takeaway:** Running a real scanner shows that *zero warnings* is rarely the goal—the real value is **triage**: blocking hard failures automatically (leaked secrets = `--exit-code 1`), verifying strong defaults (`Dockerfile` = 0 findings), and explicitly documenting cost/usability trade-offs (`AZU-0012`, `AZU-0013`, `AZU-0016`) instead of ignoring them blindly.
+> **Key DevSecOps Takeaway:** Running real scanners and automated dependency bots shows that *blind auto-merging* and *zero warnings* are rarely the goal—the real value is **triage & CI gates**:
+> - **Trivy:** Blocks hard failures automatically (leaked secrets = `--exit-code 1`), verifies strong defaults (`Dockerfile` = 0 findings), and documents explicit cost/usability trade-offs (`AZU-0012`, `AZU-0013`, `AZU-0016`).
+> - **Dependabot in practice (PRs #10–#22):** Immediately after enabling Dependabot, 12 update PRs opened. CI (`terraform validate`) automatically caught a breaking schema change in PR #16 (`hashicorp/azurerm` `4.81.0` → `5.16.0`, where `azurerm_storage_table` removed `storage_account_name` in favor of `storage_account_id`), so we closed PR #16 (`@dependabot ignore this major version`). We also closed PR #14 (`python:3.13-slim`) to keep Docker aligned with CI Python `3.12`, bundled all 10 verified green updates into PR #22, and added `groups:` + `ignore:` in `.github/dependabot.yml` to prevent future PR floods.
 
 ---
 

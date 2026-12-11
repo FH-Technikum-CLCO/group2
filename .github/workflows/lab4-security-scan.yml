@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # Pinned to full commit SHA (OWASP A03:2025 supply-chain protection)
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Install official Trivy CLI directly with SHA-256 verification instead of a mutable third-party action tag
       - name: Install verified Trivy CLI

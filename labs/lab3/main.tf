@@ -154,6 +154,11 @@ resource "azurerm_container_app_environment" "this" {
   resource_group_name        = azurerm_resource_group.this.name
   log_analytics_workspace_id = azurerm_log_analytics_workspace.this.id
   tags                       = local.tags
+
+  # Azure automatically attaches a default Consumption workload profile on Consumption environments.
+  lifecycle {
+    ignore_changes = [workload_profile]
+  }
 }
 
 resource "azurerm_container_app" "this" {
@@ -240,8 +245,19 @@ resource "azurerm_container_app" "this" {
     azurerm_role_assignment.app_acr_pull,
   ]
 
-  # Image tag updates are managed by the CI/CD deploy-app job via `az containerapp update`.
+  # Image tag, revision suffix, and Azure-managed runtime/scaling defaults are updated by
+  # Azure Container Apps and the CI/CD deploy-app job (`az containerapp update`).
   lifecycle {
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [
+      workload_profile_name,
+      registry,
+      ingress[0].transport,
+      ingress[0].traffic_weight,
+      template[0].revision_suffix,
+      template[0].cooldown_period_in_seconds,
+      template[0].polling_interval_in_seconds,
+      template[0].http_scale_rule,
+      template[0].container[0].image,
+    ]
   }
 }

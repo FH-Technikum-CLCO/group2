@@ -2,6 +2,6 @@ fastapi>=0.115.0,<1.0.0
 uvicorn>=0.32.0,<1.0.0
 azure-identity>=1.19.0,<2.0.0
 azure-data-tables>=12.5.0,<13.0.0
-azure-keyvault-secrets>=4.9.0,<5.0.0
+azure-keyvault-secrets>=4.12.0,<5.0.0
 itsdangerous>=2.2.0,<3.0.0
 azure-monitor-opentelemetry>=1.6.0,<2.0.0

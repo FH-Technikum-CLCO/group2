@@ -52,16 +52,23 @@ $policies = @(
     }
 )
 
-$paramsJson = '{"effect": {"value": "Deny"}}'
+$paramsFile = [System.IO.Path]::GetTempFileName()
+try {
+    # Write JSON to a temp file so Windows PowerShell 5.1 does not strip inner double quotes when calling az.cmd
+    [System.IO.File]::WriteAllText($paramsFile, '{"effect":{"value":"Deny"}}')
 
-foreach ($p in $policies) {
-    Write-Host "Assigning policy: $($p.DisplayName) ..."
-    az policy assignment create `
-        --name $p.Name `
-        --display-name $p.DisplayName `
-        --policy $p.Definition `
-        --params $paramsJson | Out-Null
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    foreach ($p in $policies) {
+        Write-Host "Assigning policy: $($p.DisplayName) ..."
+        az policy assignment create `
+            --name $p.Name `
+            --display-name $p.DisplayName `
+            --policy $p.Definition `
+            --params "@$paramsFile" | Out-Null
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+}
+finally {
+    if (Test-Path $paramsFile) { Remove-Item -Force $paramsFile }
 }
 
 Write-Host "Triggering on-demand Azure Policy compliance scan..."
